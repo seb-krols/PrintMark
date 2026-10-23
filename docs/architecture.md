@@ -15,7 +15,7 @@ selection inside PrusaSlicer avoids another source of truth about what filament 
 | TOML | Hand-editable configuration with an explicit precedence chain and strict validation. |
 | filelock + atomic JSON journal | One local counter with recoverable G-code/log commits. SQLite alone cannot atomically commit a separate G-code file. A small journal makes that failure boundary explicit. |
 | CSV | Portable audit records that a lab lead can inspect in a spreadsheet. Written via atomic replacement to avoid partial rows. |
-| PyInstaller | Native Windows/macOS/Linux builds. Console mode retains stderr for PrusaSlicer errors; a console may briefly appear on Windows. |
+| PyInstaller (one folder) | Native Windows/macOS/Linux builds from `packaging/basemark.spec`. The console hook and the windowed settings app share one `_internal` runtime; no per-export unpacking to `%TEMP%`. A console may briefly appear on Windows; the windowed exe accepts the hook arguments as an alternative. |
 | pytest + real slicer fixtures | Compare motion and E conservation; test skips, interrupted writes, locking, configuration and the actual Tk interaction model. |
 | uv lockfile | Dependency versions and wheel hashes fixed for CI. This does not make OS-native binaries bit-reproducible. |
 
@@ -37,6 +37,14 @@ layers. BaseMark instead emits split moves and then `G92 E<original endpoint>` f
 modified absolute-E move. That command resets a logical coordinate; it does not push filament.
 Later original commands, including retracts and E-mode switches, remain unchanged.
 
+Commands outside motion/mode handling are accepted only from an explicit list of
+non-positional codes (`PASSIVE`, plus `SETUP_ONLY` before the first layer). The list was
+derived from every command PrusaSlicer 2.8.1's bundled Prusa profiles can emit; for example the
+MK3 QUALITY presets' `M907` motor-current lines. Unknown commands are collected so that one
+check reports all of them. A lab may add reviewed **M-codes** (`allowed_commands`); a fixed
+deny-list refuses E-mode, offset, levelling, filament, macro, conditional (`M62x`) and tool
+codes, and G-codes cannot be added at all.
+
 `G90/G91` invalidate our knowledge of E mode until explicit `M82/M83`. Prusa MK3 firmware
 leaves E mode intact, whereas other firmware versions/dialects have different behavior.
 Requiring an explicit mode prevents a cross-firmware assumption.
@@ -47,9 +55,13 @@ plane selection, full-circle/radius handling and new tests. It is deliberately d
 ## Geometry and physical limits
 
 Only annotated part extrusions contribute to the footprint. Skirt/brim/support/wipe/purge
-paths are excluded. Largest deposited island selection is conservative: islands joined only
-above the first layer still get one label total. The full stamp rectangle must fit the margin
-and solid deposited coverage through depth N plus a roof in layer N+1.
+paths are excluded. Each separate first-layer island (up to the 24 largest) is treated as a
+part and auto-placed independently; parts where the label does not fit at the minimum size stay
+unlabelled, and the job is skipped only if no part fits. Islands that join above the first
+layer (a part with two feet) may therefore get two stamps with the same ID. Every stamp's full
+rectangle must fit the margin and solid deposited coverage through depth N plus a roof in layer
+N+1, stamps may not overlap, and the part must have deposited material in layer N+2 above the
+safe area so the roof is never the visible top skin.
 
 Text outlines are mirrored in machine X. The UI mirrors the **entire scene** into an underside
 view, so holes, dragging and text stay in agreement. Rotations happen in machine coordinates.
@@ -80,6 +92,13 @@ The counter increments after file replacement. Recovery checks hashes to disting
 uncommitted replacement from a committed one. If the slicer has already deleted a temporary
 file, the operator must reconcile it; an uncertain ID is never automatically reused. A failure
 after replacement is reported as **stamped, audit pending**, not “unchanged.”
+
+Saving settings opens the counter without recovery: a pending journal is only completed by
+an export or an explicit Diagnostics recovery, and Next ID cannot change while one is pending.
+Completing a journal never lowers the counter. On Windows the final `os.replace` is retried
+for about two seconds because antivirus scanners briefly hold new files; a file that stays
+locked (for example `log.csv` open in Excel) is reported as "stamped, audit pending". Counter
+and log paths on UNC shares or mapped network drives are refused before any change.
 
 Holding the counter lock while a popup is open prevents concurrent previews from showing
 the same ID. Another export using that counter skips promptly instead of blocking indefinitely.

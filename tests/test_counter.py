@@ -76,3 +76,47 @@ def test_concurrent_lock_and_monotonic_floor(tmp_path):
         assert counter.next == 42
         with pytest.raises(SafeSkip, match="backwards"):
             counter.reset(1)
+
+
+def test_damaged_counter_file_is_explained(tmp_path):
+    path = tmp_path / "counter.json"
+    path.write_text("{not json")
+    with pytest.raises(SafeSkip, match="damaged"):
+        with Counter(path):
+            pass
+
+
+def test_recovery_never_moves_counter_backwards(tmp_path):
+    path, target, log = tmp_path / "counter.json", tmp_path / "job.gcode", tmp_path / "log.csv"
+    target.write_bytes(b"original")
+    with Counter(path) as counter:
+        counter.prepare(target, b"original", b"stamped", row(), log)
+        with pytest.raises(SafeSkip, match="recover"):
+            counter.reset(50)
+    atomic_write(target, b"stamped")
+    with Counter(path, minimum=50) as counter:
+        assert counter.state["pending"] is None
+        assert counter.next == 50
+    assert json.loads(path.read_text())["next"] == 50
+
+
+def test_windows_replace_retries_transient_locks(tmp_path, monkeypatch):
+    import basemark.config as config
+
+    calls, real_replace = [], config.os.replace
+
+    def flaky(source, target):
+        calls.append(target)
+        if len(calls) < 3:
+            raise PermissionError("scanner holds the file")
+        return real_replace(source, target)
+
+    source = tmp_path / "new"
+    source.write_text("data")
+    monkeypatch.setattr(config.os, "replace", flaky)
+    monkeypatch.setattr(config.os, "name", "nt")
+    monkeypatch.setattr(config.time, "sleep", lambda _: None)
+    config.replace_file(str(source), tmp_path / "target")
+    monkeypatch.undo()
+    assert (tmp_path / "target").read_text() == "data"
+    assert len(calls) == 3

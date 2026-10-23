@@ -1,7 +1,7 @@
 name: Build portable executables
+# Manual-only: this private repository has no GitHub Actions minutes. Builds are made
+# locally (packaging/build_windows.ps1). Runs only if someone starts it deliberately.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -34,20 +34,20 @@ jobs:
       - run: uv run ruff check .
       - name: Test
         run: uv run pytest
-      - name: Build console executable (preserves slicer stderr)
+      - name: Build one-folder executables
         if: runner.os != 'Windows'
-        run: uv run pyinstaller --noconfirm --clean --onefile --name basemark --collect-data basemark scripts/entrypoint.py
+        run: uv run pyinstaller --noconfirm --clean packaging/basemark.spec
       - name: Smoke-test the executable and archive release files
         if: runner.os != 'Windows'
-        run: uv run python scripts/package_release.py ${{ matrix.platform }}
+        run: uv run python packaging/package_release.py ${{ matrix.platform }}
       - name: Build Windows installer and portable package
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/build_windows.ps1
+        run: ./packaging/build_windows.ps1
       - name: Verify Windows installation
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/test_windows_install.ps1
+        run: ./packaging/test_windows_install.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: basemark-${{ matrix.platform }}
@@ -58,7 +58,7 @@ jobs:
           if-no-files-found: error
   draft:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v')  # dispatch the workflow on a version tag
     runs-on: ubuntu-22.04
     permissions:
       contents: write

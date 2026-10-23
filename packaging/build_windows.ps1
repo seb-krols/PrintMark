@@ -15,9 +15,9 @@ try {
     Invoke-Checked uv @('run', 'ruff', 'check', '.')
     Invoke-Checked uv @('run', 'ruff', 'format', '--check', '.')
     Invoke-Checked uv @('run', 'pytest')
-    Invoke-Checked uv @('run', 'pyinstaller', '--noconfirm', '--clean', '--onefile', '--name', 'basemark', '--collect-data', 'basemark', 'scripts/entrypoint.py')
-    Invoke-Checked uv @('run', 'pyinstaller', '--noconfirm', '--clean', '--onefile', '--windowed', '--name', 'basemark-desktop', '--collect-data', 'basemark', 'scripts/desktop_entrypoint.py')
-    Invoke-Checked uv @('run', 'python', 'scripts/package_release.py', 'windows-x64')
+    # One folder: basemark.exe (console slicer hook) + basemark-desktop.exe (settings) + _internal\
+    Invoke-Checked uv @('run', 'pyinstaller', '--noconfirm', '--clean', 'packaging/basemark.spec')
+    Invoke-Checked uv @('run', 'python', 'packaging/package_release.py', 'windows-x64')
     $version = (& uv run python -c 'from basemark import __version__; print(__version__)').Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read package version' }
     $payload = Join-Path (Get-Location) 'build/windows-payload'
@@ -25,7 +25,7 @@ try {
     Expand-Archive "dist/basemark-$version-windows-x64.zip" $payload
     $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
     if (!(Test-Path $compiler)) { throw 'Install Inno Setup 6 to build the Windows installer.' }
-    Invoke-Checked $compiler @("/DAppVersion=$version", "scripts/windows_installer.iss")
+    Invoke-Checked $compiler @("/DAppVersion=$version", "packaging/windows_installer.iss")
     $setup = "dist/basemark-$version-windows-x64-setup.exe"
     $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $(Split-Path $setup -Leaf)" | Set-Content "$setup.sha256" -Encoding ascii

@@ -44,12 +44,22 @@ class Counter:
             ) from exc
         try:
             if self.path.exists():
-                self.state = json.loads(self.path.read_text(encoding="utf-8"))
-                if type(self.state.get("next")) is not int or self.state["next"] < 1:
+                try:
+                    self.state = json.loads(self.path.read_text(encoding="utf-8-sig"))
+                except ValueError as exc:
+                    raise SafeSkip(
+                        f"counter file {self.path} is damaged; restore its backup "
+                        "(see docs/recovery.md)"
+                    ) from exc
+                if (
+                    not isinstance(self.state, dict)
+                    or type(self.state.get("next")) is not int
+                    or self.state["next"] < 1
+                ):
                     raise SafeSkip("counter state is invalid; restore its backup")
+            self.state["next"] = max(self.minimum, self.state["next"])
             if self.auto_recover:
                 self.recover()
-            self.state["next"] = max(self.minimum, self.state["next"])
         except BaseException:
             self.lock.release()
             raise
@@ -169,10 +179,13 @@ class Counter:
                 writer.writerows(rows)
                 writer.writerow(pending["row"])
                 atomic_write(log, stream.getvalue().encode("utf-8"))
-        self.state = {"next": pending["next"], "pending": None}
+        # Never move backwards, even if Next ID was raised while this journal waited.
+        self.state = {"next": max(pending["next"], self.next), "pending": None}
         self.save()
 
     def reset(self, value: int):
+        if self.state.get("pending"):
+            raise SafeSkip("recover the interrupted export before changing Next ID")
         if value < self.next:
             raise SafeSkip("counter cannot move backwards; use a new prefix and counter file")
         self.state["next"] = value

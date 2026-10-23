@@ -1,5 +1,62 @@
 # Changes
 
+## 0.4.0 — ready for the shop pilot
+
+**Fixes**
+
+- **Official MK3S presets were always skipped.** The `0.20mm QUALITY @MK3` (and DETAIL, SPEED,
+  DRAFT) presets emit `M907` extruder-current commands in their start and end G-code, which the
+  parser rejected. `M907` and the other non-motion commands used by PrusaSlicer's bundled Prusa
+  profiles (`M572`, `M593`, `M142`, `M74`, `M75–M77`, `M555`, `M569`) are now understood.
+  Regression fixtures are sliced with the real presets.
+- A stamp whose roof would also be the part's **visible top layer** is now skipped (thin
+  plates showed the lettering on top). Parts need one more layer above the roof.
+- `Counter` never moves backwards when a pending journal completes after Next ID was raised.
+  Next ID cannot be changed while a journal is pending, and **saving settings no longer
+  commits a pending journal** (recovery stays an explicit Diagnostics step).
+- A damaged `counter.json` reports a clear "restore its backup" message.
+- Filament notes with characters PrusaSlicer escapes differently from JSON no longer block exports.
+
+**Shop features**
+
+- **Every separate part on the plate gets a stamp** (same ID, up to 24 parts; parts too small
+  are left unlabelled). The placement window selects, moves, rotates, resizes and **removes**
+  individual stamps; overlapping stamps are rejected. `stamp_all_parts = false` restores the
+  largest-part-only behaviour.
+- **"Not stamped" dialog** in interactive mode explains why an export was left unchanged
+  (PrusaSlicer on Windows hides post-processor output). A "Stamped, audit pending" dialog
+  points to Excel when `log.csv` is locked. Setting: `notify_skips`.
+- **Forgiving part lookup:** exact match first, then case/leading-zero variants; `?` and `*`
+  wildcards for worn or partly printed stamps. Local times are shown alongside UTC.
+- **Back up records** (settings button and `--backup DIR`) writes a dated ZIP while holding
+  the counter lock. **Open records folder** button.
+- Keyboard placement: arrow keys (Shift for 2 mm), Tab, Del, R, A, keypad +/−. The window takes
+  focus in front of PrusaSlicer.
+- A compatibility check now lists **every** unsupported command, not just the first.
+- `allowed_commands`: reviewed non-motion **M-codes** for a specific printer profile (for
+  example Bambu notifications). Motion, mode, tool, filament, macro and conditional codes are
+  refused.
+
+**Windows**
+
+- One-folder PyInstaller build (`packaging/basemark.spec`): no 40 MB unpacking to `%TEMP%` on
+  every export. Start-up fell from 0.66 s to 0.11 s on Linux.
+- `os.replace` is retried briefly when antivirus or indexers hold a fresh file.
+- Counter/log on a network drive or UNC path is refused with guidance; `%VAR%` expansion in
+  storage paths (for example `%LOCALAPPDATA%`).
+- DPI awareness for crisp text at 125–200 % display scaling.
+- `basemark-desktop.exe` also accepts the hook command line (a console-free hook to evaluate).
+- Installer: optional all-users install (`/ALLUSERS`), clean `_internal` replacement on
+  upgrade, setup logging. `test_windows_install.ps1` stamps the official MK3S output, reports
+  export time and runs outside GitHub Actions.
+- GitHub workflows are manual-only (no Actions minutes on this repository); the runner
+  diagnostic workflow was removed. Builds are made locally with `packaging/build_windows.ps1`.
+
+**Docs and tooling:** rewritten README and INSTALL, [pilot checklist](docs/pilot-checklist.md),
+[Windows handoff](docs/windows-handoff.md), `scripts/resolve_prusa_profile.py` (flattens bundled
+vendor presets for CLI slicing), `scripts/generate_shapes.py` (holed bracket, narrow tab, disc,
+thin plate, small clip). 167 tests pass on Linux.
+
 ## 0.3.0 — lab workflow improvements
 
 - Added **Find part** to settings and `--lookup ID [--json]` to the CLI. Searches local or

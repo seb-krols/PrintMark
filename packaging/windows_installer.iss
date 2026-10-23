@@ -1,4 +1,5 @@
-; Per-user install: no administrator rights; config and audit history live in AppData.
+; Per-user install by default: no administrator rights. Config and audit history live in
+; each Windows user's %APPDATA%\BaseMark, never in the program folder.
 #ifndef AppVersion
   #error AppVersion must be supplied by build_windows.ps1
 #endif
@@ -9,10 +10,13 @@ AppName=BaseMark
 AppVersion={#AppVersion}
 AppPublisher=Sebastians Krols
 AppPublisherURL=https://github.com/seb-krols/PrintMark
-DefaultDirName={localappdata}\Programs\BaseMark
+; {autopf} is %LOCALAPPDATA%\Programs for a per-user install (default, no admin
+; rights) and Program Files when IT installs for all users (/ALLUSERS or the dialog).
+DefaultDirName={autopf}\BaseMark
 DefaultGroupName=BaseMark
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog commandline
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
@@ -23,6 +27,11 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\basemark-desktop.exe
 CloseApplications=yes
+SetupLogging=yes
+
+[InstallDelete]
+; Remove the previous runtime so an upgrade never mixes old and new libraries.
+Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
 Source: "..\build\windows-payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

@@ -6,6 +6,7 @@ dist/
 build/
 *.egg-info/
 *.spec
+!packaging/basemark.spec
 .private/
 *.license.json
 .coverage

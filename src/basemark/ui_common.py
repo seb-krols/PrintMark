@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tkinter as tk
 from tkinter import ttk
 
@@ -11,6 +12,18 @@ ACCENT = "#137d6b"
 LINE = "#dce1da"
 DANGER = "#b84a39"
 FONT = "Segoe UI"
+
+
+def dpi_aware() -> None:
+    """Crisp text on Windows displays scaled to 125-200%. Call before tk.Tk()."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)  # system DPI aware
+    except (AttributeError, OSError):
+        pass
 
 
 def style(root):

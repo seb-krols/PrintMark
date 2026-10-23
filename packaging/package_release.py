@@ -22,7 +22,11 @@ def main(platform: str):
     if os.environ.get("GITHUB_REF_TYPE") == "tag":
         if os.environ.get("GITHUB_REF_NAME") != f"v{__version__}":
             raise RuntimeError("Release tag must match the package version in pyproject.toml")
-    binary = ROOT / "dist" / ("basemark.exe" if os.name == "nt" else "basemark")
+    # One-folder build from packaging/basemark.spec: executables plus a shared _internal/.
+    app = ROOT / "dist" / "BaseMark"
+    binary = app / ("basemark.exe" if os.name == "nt" else "basemark")
+    if not (app / "_internal").is_dir():
+        raise RuntimeError("Build with: pyinstaller --noconfirm --clean packaging/basemark.spec")
     subprocess.run([str(binary), "--version"], check=True, timeout=30)
     with tempfile.TemporaryDirectory(prefix="basemark-smoke-") as folder:
         temp = Path(folder) / "Lab files – test"
@@ -46,6 +50,16 @@ def main(platform: str):
             )
         if not (temp / "log.csv").exists():
             raise RuntimeError("Frozen binary did not produce the audit log")
+        # Real MK3S QUALITY output (M907 start/end G-code) must stamp in the frozen build too.
+        official = temp / "mk3s.gcode"
+        shutil.copyfile(ROOT / "tests/fixtures/prusaslicer-2.8.1-mk3s-quality-pla.gcode", official)
+        subprocess.run(
+            [str(binary), "--config", str(temp / "config.toml"), "--mode", "auto", str(official)],
+            check=True,
+            timeout=30,
+        )
+        if not official.read_text(encoding="utf-8").startswith("; BASEMARK stamp 002"):
+            raise RuntimeError("Frozen build did not stamp the official MK3S profile output")
         lookup = subprocess.run(
             [str(binary), "--config", str(temp / "config.toml"), "--lookup", "001", "--json"],
             check=True,
@@ -58,7 +72,6 @@ def main(platform: str):
             raise RuntimeError("Frozen part-ID lookup did not find the stamped export")
     archive = ROOT / "dist" / f"basemark-{__version__}-{platform}.zip"
     files = [
-        binary,
         ROOT / "README.md",
         ROOT / "INSTALL.md",
         ROOT / "CHANGELOG.md",
@@ -69,16 +82,17 @@ def main(platform: str):
         ROOT / "examples/basemark-coupon.stl",
         ROOT / "examples/lab-results.csv",
     ]
-    desktop = ROOT / "dist" / "basemark-desktop.exe"
-    if os.name == "nt":
-        if not desktop.is_file():
-            raise RuntimeError("Windows package requires the desktop settings launcher")
-        files.append(desktop)
+    if os.name == "nt" and not (app / "basemark-desktop.exe").is_file():
+        raise RuntimeError("Windows package requires the desktop settings launcher")
     files += sorted(p for p in (ROOT / "docs").rglob("*") if p.is_file())
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+        # Executables and _internal/ sit at the archive root, beside the documentation.
+        for path in sorted(p for p in app.rglob("*") if p.is_file()):
+            info = zipfile.ZipInfo.from_file(path, path.relative_to(app).as_posix())
+            info.compress_type = zipfile.ZIP_DEFLATED
+            bundle.writestr(info, path.read_bytes())
         for path in files:
-            relative = path.name if path in (binary, desktop) else path.relative_to(ROOT).as_posix()
-            bundle.write(path, relative)
+            bundle.write(path, path.relative_to(ROOT).as_posix())
         for package in ("shapely", "numpy", "fonttools", "tomli-w", "filelock", "pyinstaller"):
             dist = importlib.metadata.distribution(package)
             for entry in dist.files or []:

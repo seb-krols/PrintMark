@@ -4,7 +4,9 @@ Normal skips, cancelled popups and failed replacements do not consume an ID. A J
 handles the interval between replacing G-code and committing its counter/CSV record.
 
 Close any placement/settings window before inspecting state. Keep a backup of `counter.json`,
-`log.csv` and any surviving exported G-code. Do not delete a pending journal just to clear an error.
+`log.csv` and any surviving exported G-code. **Settings → Identity & records → Back up
+records…** (or `basemark --backup FOLDER`) writes a dated ZIP of all three while holding the
+counter lock. Do not delete a pending journal just to clear an error.
 
 ## Automatic recovery
 
@@ -27,7 +29,8 @@ stamped export. BaseMark requires an exact SHA-256 match, then records the origi
 and advances the counter without modifying the selected file. A mismatch preserves the journal.
 The CLI equivalent is `basemark --recover-from "path/to/final.gcode"` (plus `--config` if used).
 
-Opening settings and performing a dry-run/check do not automatically commit pending audits.
+Opening or saving settings and performing a dry-run/check do not commit pending audits, and
+Next ID cannot be changed while a journal is pending.
 Normal stamping runs still recover a known transaction before assigning another ID.
 
 If the result cannot be established, preserve the journal backup and retire the uncertain ID:
@@ -36,6 +39,7 @@ audit note explaining the retired ID. Do not fabricate a successful stamp row in
 This deliberately allows a gap in numbering rather than possible duplicate identity.
 
 For a read-only or locked CSV, close the spreadsheet or correct file permissions and retry.
+In interactive mode a "Stamped, audit pending" dialog appears when this happens.
 An existing CSV with incompatible columns must be preserved/renamed and a fresh log created
 at the journal's log path before recovery. Keep both logs together as an audit history.
 

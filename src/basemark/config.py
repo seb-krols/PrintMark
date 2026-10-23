@@ -6,6 +6,7 @@ import os
 import re
 import string
 import tempfile
+import time
 import tomllib
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -37,10 +38,33 @@ class Settings:
     log_file: str = ""
     material_map: dict[str, str] = field(default_factory=dict)
     label: str = ""
+    stamp_all_parts: bool = True
+    notify_skips: bool = True
+    allowed_commands: list[str] = field(default_factory=list)
 
     def validate(self) -> Settings:
         if type(self.enabled) is not bool or self.mode not in {"auto", "interactive"}:
             raise SafeSkip("enabled must be true/false; mode must be auto or interactive")
+        for name in ("stamp_all_parts", "notify_skips"):
+            if type(getattr(self, name)) is not bool:
+                raise SafeSkip(f"{name} must be true or false")
+        if not isinstance(self.allowed_commands, list):
+            raise SafeSkip('allowed_commands must be a list such as ["M991"]')
+        from .gcode_parser import NEVER_ALLOWED
+
+        for command in self.allowed_commands:
+            if not isinstance(command, str) or not re.fullmatch(
+                r"M(0|[1-9]\d{0,3})(\.\d{1,2})?", command
+            ):
+                raise SafeSkip(
+                    f"allowed_commands entry {command!r} must be one uppercase M-code such as "
+                    "M991; G-codes affect motion and cannot be allowed"
+                )
+            if NEVER_ALLOWED.match(command):
+                raise SafeSkip(
+                    f"{command} moves the printer, changes modes or selects tools; "
+                    "it cannot be added to allowed_commands"
+                )
         for name, low, high in [
             ("layers", 1, 3),
             ("counter_digits", 1, 12),
@@ -91,7 +115,8 @@ class Settings:
 
     def paths(self, directory: Path) -> tuple[Path, Path]:
         def resolve(value: str, fallback: str) -> Path:
-            p = Path(value).expanduser() if value else Path(fallback)
+            # %LOCALAPPDATA%\BaseMark\counter.json and ~/... both work.
+            p = Path(os.path.expandvars(value)).expanduser() if value else Path(fallback)
             return p if p.is_absolute() else directory / p
 
         return resolve(self.counter_file, "counter.json"), resolve(self.log_file, "log.csv")
@@ -116,9 +141,12 @@ def notes_overrides(notes: str) -> dict:
     result = {}
     if notes.startswith('"'):
         try:
-            notes = json.loads(notes)
-        except ValueError as exc:
-            raise SafeSkip("cannot decode serialized filament notes") from exc
+            notes = json.loads(notes, strict=False)
+        except ValueError:
+            # PrusaSlicer's C-style escaping is close to, but not exactly, JSON.
+            # Notes are free text; an unusual character must not block the export.
+            notes = notes[1:-1] if notes.endswith('"') and len(notes) > 1 else notes[1:]
+            notes = notes.replace('\\"', '"').replace("\\\\", "\\")
         if not isinstance(notes, str):
             raise SafeSkip("filament notes must describe a single material")
     # PrusaSlicer serializes newlines as literal backslash-n in some versions.
@@ -164,6 +192,24 @@ def load_settings(path: Path, notes: str = "", overrides: dict | None = None) ->
     return Settings(**data).validate()
 
 
+def replace_file(source: str, target: Path, *, attempts: int = 20) -> None:
+    """os.replace, retried briefly on Windows.
+
+    Antivirus scanners, search indexers and backup tools commonly hold a just-written
+    file for a fraction of a second, which makes MoveFileEx fail with access denied.
+    A file genuinely held open (for example a CSV open in Excel) still fails after
+    about two seconds and is reported to the operator.
+    """
+    for attempt in range(attempts):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == attempts - 1:
+                raise
+            time.sleep(0.1)
+
+
 def atomic_write(path: Path, data: bytes, *, mode: int | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
@@ -174,7 +220,7 @@ def atomic_write(path: Path, data: bytes, *, mode: int | None = None) -> None:
             os.fsync(stream.fileno())
         if mode is not None:
             os.chmod(name, mode)
-        os.replace(name, path)
+        replace_file(name, path)
         if os.name != "nt":
             directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
             try:
@@ -188,6 +234,35 @@ def atomic_write(path: Path, data: bytes, *, mode: int | None = None) -> None:
 
 def save_settings(path: Path, settings: Settings) -> None:
     atomic_write(path, tomli_w.dumps(asdict(settings.validate())).encode("utf-8"))
+
+
+def is_network_path(path: Path) -> bool:
+    """True for UNC paths and mapped network drives on Windows."""
+    if os.name != "nt":
+        return False
+    text = str(path)
+    if text.startswith(("\\\\", "//")):
+        return True
+    drive = os.path.splitdrive(text)[0]
+    if not drive:
+        return False
+    import ctypes
+
+    drive_remote = 4
+    return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == drive_remote
+
+
+def require_local_storage(config: Path, settings: Settings) -> None:
+    """The counter lock and atomic replacement are only qualified on local disks.
+
+    Roaming profiles and folder redirection can silently put %APPDATA% on a server.
+    """
+    for path in settings.paths(config.parent):
+        if is_network_path(path):
+            raise SafeSkip(
+                f"{path} is on a network drive; set the counter and log files to a local "
+                "disk, for example %LOCALAPPDATA%\\BaseMark\\counter.json (see INSTALL.md)"
+            )
 
 
 def validate_paths(config: Path, settings: Settings, *extra: Path | None) -> None:

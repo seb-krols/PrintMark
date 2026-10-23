@@ -1,8 +1,7 @@
 name: Windows installer
+# Manual-only: this private repository has no GitHub Actions minutes. Builds are made
+# locally (packaging/build_windows.ps1). Runs only if someone starts it deliberately.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -20,10 +19,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Test and build Windows executables and installer
         shell: pwsh
-        run: ./scripts/build_windows.ps1
+        run: ./packaging/build_windows.ps1
       - name: Verify installation, launch, upgrade and uninstall
         shell: pwsh
-        run: ./scripts/test_windows_install.ps1
+        run: ./packaging/test_windows_install.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: basemark-windows-x64

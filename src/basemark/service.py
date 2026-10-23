@@ -3,18 +3,26 @@ from __future__ import annotations
 import socket
 import stat
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .config import Settings, atomic_write, load_settings, validate_paths
+from shapely import union_all
+
+from .config import (
+    Settings,
+    atomic_write,
+    load_settings,
+    require_local_storage,
+    validate_paths,
+)
 from .counter import Counter, digest
 from .env import job_from, metadata
 from .errors import SafeSkip
-from .footprint import placement_surface
+from .footprint import placement_surfaces
 from .gcode_parser import parse
 from .gcode_writer import rewrite
-from .placement import auto_place
+from .placement import auto_place_all, placement_problem
 from .preview import svg_preview
 
 
@@ -25,6 +33,8 @@ class Outcome:
     part_id: str = ""
     removed_e: float = 0
     changed_moves: int = 0
+    stamps: int = 0
+    parts: int = 0
 
 
 def read_gcode(path: Path) -> tuple[bytes, str]:
@@ -61,10 +71,20 @@ def process(
     if not settings.enabled:
         return Outcome("disabled", "BaseMark is off; file unchanged.")
     job = job_from(env, text, settings, str(path))
-    program = parse(text, job.width, retain_layers=settings.layers + 1)
-    footprint, surface = placement_surface(program, settings.layers, settings.margin_mm)
+    # Interpret the whole file; keep moves for the stamp, its roof and the layer above.
+    program = parse(
+        text,
+        job.width,
+        retain_layers=settings.layers + 2,
+        allowed=frozenset(settings.allowed_commands),
+    )
+    surfaces = placement_surfaces(
+        program, settings.layers, settings.margin_mm, all_parts=settings.stamp_all_parts
+    )
+    footprint, surface = surfaces.footprint, union_all(surfaces.regions)
     counter_path, log_path = settings.paths(config.parent)
     validate_paths(config, settings, path, preview)
+    require_local_storage(config, settings)
     with Counter(counter_path, settings.counter_next, recover=not dry_run) as counter:
         if counter.state.get("pending"):
             raise SafeSkip("counter recovery is pending; open Settings → Diagnostics to recover")
@@ -76,28 +96,42 @@ def process(
             prefix=settings.counter_prefix,
             date=now.date().isoformat(),
         )
-        placed = auto_place(label, surface, settings.text_height_mm, settings.min_text_height_mm)
+        placed = auto_place_all(
+            label, surfaces.regions, settings.text_height_mm, settings.min_text_height_mm
+        )
         if settings.mode == "interactive" and not dry_run:
             if choose is None:
                 from .popup import choose_placement
 
                 choose = choose_placement
-            placed = choose(footprint, surface, placed, settings, job.material, part_id)
-            if placed is None:
+            placed = choose(footprint, surfaces.regions, placed, settings, job.material, part_id)
+            if not placed:
                 return Outcome("skipped", "Label skipped; file unchanged, no ID consumed.")
-        if not placed.fits(surface):
-            raise SafeSkip("placement is outside the solid surface or margin")
-        output = rewrite(program, placed.geometry, settings.layers, part_id)
+        problem = placement_problem(placed, surface)
+        if problem:
+            raise SafeSkip(problem)
+        output = rewrite(program, union_all([p.geometry for p in placed]), settings.layers, part_id)
+        where = f" on {len(placed)} of {surfaces.parts} parts" if surfaces.parts > 1 else ""
+        smallest = min(p.height for p in placed)
+        summary = Outcome(
+            "stamped",
+            f"Stamped {label}{where} · {settings.layers} layers · {smallest:g} mm · "
+            f"{output.changed_moves} moves.",
+            part_id,
+            output.removed_e,
+            output.changed_moves,
+            len(placed),
+            surfaces.parts,
+        )
         with counter.guard_id(log_path, part_id):
             if preview:
                 atomic_write(preview, svg_preview(footprint, surface, placed).encode("utf-8"))
             if dry_run:
-                return Outcome(
-                    "preview",
-                    f"Preview {label}: {output.changed_moves} moves; no ID consumed.",
-                    part_id,
-                    output.removed_e,
-                    output.changed_moves,
+                return replace(
+                    summary,
+                    status="preview",
+                    message=f"Preview {label}{where}: {output.changed_moves} moves; "
+                    "no ID consumed.",
                 )
             encoded = output.text.encode("utf-8")
             if path.read_bytes() != original:
@@ -111,7 +145,7 @@ def process(
                 "object_names": " | ".join(program.objects),
                 "computer": socket.gethostname(),
                 "layers": settings.layers,
-                "text_height_mm": placed.height,
+                "text_height_mm": smallest,
                 "removed_filament_mm": round(output.removed_e, 7),
                 "sha256": digest(encoded),
             }
@@ -122,13 +156,11 @@ def process(
                 # A directory fsync can fail AFTER os.replace has committed the file.
                 # Distinguish that case from failure before replacement.
                 if path.read_bytes() == encoded:
-                    return Outcome(
-                        "stamped-pending-audit",
-                        f"Stamped {label}; write durability/audit recovery pending ({exc}). "
-                        "See docs/recovery.md.",
-                        part_id,
-                        output.removed_e,
-                        output.changed_moves,
+                    return replace(
+                        summary,
+                        status="stamped-pending-audit",
+                        message=f"Stamped {label}; write durability/audit recovery pending "
+                        f"({exc}). See docs/recovery.md.",
                     )
                 counter.recover()
                 raise
@@ -137,31 +169,30 @@ def process(
             except Exception as exc:
                 # The source is already safely replaced. Retain the persisted journal
                 # and report the distinction; do not falsely claim the file is unchanged.
-                return Outcome(
-                    "stamped-pending-audit",
-                    f"Stamped {label}; audit recovery pending ({exc}). See docs/recovery.md.",
-                    part_id,
-                    output.removed_e,
-                    output.changed_moves,
+                hint = (
+                    " Close log.csv if it is open in Excel or another program."
+                    if isinstance(exc, PermissionError)
+                    else ""
                 )
-    return Outcome(
-        "stamped",
-        f"Stamped {label} · {settings.layers} layers · {placed.height:g} mm · "
-        f"{output.changed_moves} moves.",
-        part_id,
-        output.removed_e,
-        output.changed_moves,
-    )
+                return replace(
+                    summary,
+                    status="stamped-pending-audit",
+                    message=f"Stamped {label}; audit recovery pending ({exc}).{hint} "
+                    "See docs/recovery.md.",
+                )
+    return summary
 
 
 def demo_data():
     from shapely.geometry import Point, box
 
-    footprint = box(20, 20, 110, 80).buffer(5, quad_segs=12)
-    footprint = footprint.difference(Point(33, 67).buffer(4)).difference(Point(97, 67).buffer(4))
-    surface = footprint.buffer(-2)
+    bracket = box(20, 20, 110, 80).buffer(5, quad_segs=12)
+    bracket = bracket.difference(Point(33, 67).buffer(4)).difference(Point(97, 67).buffer(4))
+    tab = box(122, 20, 138, 80).buffer(2, quad_segs=8)
+    footprint = union_all([bracket, tab])
+    regions = [bracket.buffer(-2), tab.buffer(-2)]
     settings = Settings(counter_prefix="A")
-    placed = auto_place(
-        ">PETG< A042", surface, settings.text_height_mm, settings.min_text_height_mm
+    placed = auto_place_all(
+        ">PETG< A042", regions, settings.text_height_mm, settings.min_text_height_mm
     )
-    return footprint, surface, placed, settings
+    return footprint, regions, placed, settings

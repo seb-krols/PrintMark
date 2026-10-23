@@ -73,3 +73,18 @@ def job_file(tmp_path: Path, gcode):
     path = tmp_path / "job.gcode"
     path.write_text(gcode, encoding="utf-8")
     return path
+
+
+@pytest.fixture(autouse=True)
+def notices(monkeypatch):
+    """Tests never wait on a real dialog. Skip notices are recorded instead."""
+    import basemark.popup as popup
+
+    shown = []
+    monkeypatch.setattr(popup, "notify_skip", lambda message, **kw: shown.append((message, kw)))
+
+    def no_window(*_args, **_kwargs):
+        pytest.fail("test opened the interactive placement window; pass choose= or mode=auto")
+
+    monkeypatch.setattr(popup, "choose_placement", no_window)
+    return shown

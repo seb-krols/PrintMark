@@ -7,7 +7,7 @@ import json
 import pytest
 
 from basemark.__main__ import main
-from basemark.audit import LOG_FIELDS, format_records, lookup_id, read_log
+from basemark.audit import LOG_FIELDS, find_records, format_records, lookup_id, read_log
 from basemark.counter import Counter
 from basemark.errors import SafeSkip
 from basemark.service import process
@@ -48,7 +48,7 @@ def test_lookup_cli_json_has_no_counter_side_effects(tmp_path, capsys):
     write_log(log, [record()])
     args = ["--config", str(tmp_path / "config.toml"), "--json", "--lookup"]
     assert main([*args, "A001"]) == 0
-    assert json.loads(capsys.readouterr().out) == [record()]
+    assert json.loads(capsys.readouterr().out) == [record() | {"match": "exact"}]
     assert main([*args, "A002"]) == 1
     assert json.loads(capsys.readouterr().out) == []
     assert not (tmp_path / "counter.json").exists()
@@ -131,3 +131,45 @@ def test_lookup_cannot_accidentally_postprocess_a_file(job_file, tmp_path):
         main(["--lookup", "A001", str(job_file)])
     assert exc.value.code == 2
     assert job_file.read_bytes() == before
+
+
+def test_forgiving_lookup_for_worn_or_mistyped_ids(tmp_path):
+    log = tmp_path / "log.csv"
+    write_log(log, [record("A042", "1"), record("A043", "2"), record("B042", "3")])
+    assert [r["id"] for r in find_records(log, "A042")] == ["A042"]
+    assert find_records(log, "A042")[0]["match"] == "exact"
+    assert [(r["id"], r["match"]) for r in find_records(log, "a042")] == [("A042", "case")]
+    assert [(r["id"], r["match"]) for r in find_records(log, "a42")] == [("A042", "zeros")]
+    assert [r["id"] for r in find_records(log, "A04?")] == ["A042", "A043"]
+    assert [r["id"] for r in find_records(log, "?042")] == ["A042", "B042"]
+    assert find_records(log, "C042") == []
+    assert "case" in format_records(find_records(log, "a042"))
+    assert "2 records match" in format_records(find_records(log, "A04?"))
+    assert "use ?" in format_records([])
+    with pytest.raises(SafeSkip):
+        find_records(log, "  ")
+
+
+def test_lookup_cli_suggests_near_matches(tmp_path, capsys):
+    write_log(tmp_path / "log.csv", [record("A042")])
+    assert main(["--config", str(tmp_path / "config.toml"), "--lookup", "a42"]) == 0
+    out = capsys.readouterr().out
+    assert "No exact match" in out and "A042 · PETG" in out
+
+
+def test_backup_zip_holds_records_and_never_changes_them(job_file, tmp_path):
+    import zipfile
+
+    config = tmp_path / "config.toml"
+    process(job_file, config, {"mode": "auto", "counter_prefix": "A"}, {})
+    before = {n: (tmp_path / n).read_bytes() for n in ("counter.json", "log.csv")}
+    backups = tmp_path / "backups"
+    assert main(["--config", str(config), "--backup", str(backups)]) == 0
+    (archive,) = backups.glob("basemark-records-*.zip")
+    with zipfile.ZipFile(archive) as bundle:
+        assert {"counter.json", "log.csv", "README.txt"} <= set(bundle.namelist())
+        assert bundle.read("log.csv") == before["log.csv"]
+    assert {n: (tmp_path / n).read_bytes() for n in before} == before
+    with Counter(tmp_path / "counter.json"):
+        # An open export holds the counter: the copy must wait rather than interleave.
+        assert main(["--config", str(config), "--backup", str(backups)]) == 1

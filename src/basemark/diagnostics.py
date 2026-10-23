@@ -11,6 +11,7 @@ from pathlib import Path
 from filelock import FileLock
 
 from . import __version__
+from .audit import local_time
 from .config import atomic_write, load_settings, validate_paths
 from .env import metadata
 
@@ -33,6 +34,7 @@ def record_export(
             "version": __version__,
             "timestamp": datetime.now(UTC).isoformat(),
             "source": str(source),
+            "output_name": env.get("SLIC3R_PP_OUTPUT_NAME", ""),
         }
         with FileLock(str(target) + ".lock", timeout=0.1):
             atomic_write(target, json.dumps(report, indent=2, ensure_ascii=False).encode("utf-8"))
@@ -47,9 +49,10 @@ def read_report(config: Path) -> str:
         return "No export recorded yet. Export a job from PrusaSlicer to see its result here."
     try:
         report = json.loads(path.read_text(encoding="utf-8"))
+        exported = report.get("output_name") or report["source"]
         return (
-            f"{report['status'].upper()} · {report['timestamp']}\n\n"
-            f"{report['message']}\n\nSource: {report['source']}"
+            f"{report['status'].upper()} · {local_time(report['timestamp'])}\n"
+            f"{report['message']}\nExported as: {exported}"
         )
     except (OSError, ValueError, KeyError, TypeError):
         return "The last-export report could not be read. Your counter and audit log are separate."

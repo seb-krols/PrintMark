@@ -3,14 +3,55 @@
 This document distinguishes software checks from tests on physical printers. It is not a
 certificate of print quality or blanket firmware compatibility.
 
-## Executed during implementation
+## v0.4 (2026-10-22): official MK3S presets
+
+**Finding:** the v0.3 parser skipped **every** export from PrusaSlicer's default MK3S print presets.
+`0.20mm QUALITY @MK3` (and DETAIL/SPEED/DRAFT) add `M907 E430`/`M907 E538` to the start and
+end G-code through a condition on `print_settings_id`. The v0.3 integration check used a
+profile with an empty `print_settings_id`, so those lines never appeared. Reproduced with v0.3:
+`basemark --check` → `skipped — unsupported setup command M907`, exit 2.
+
+The bundled `PrusaResearch.ini` of PrusaSlicer 2.8.1 was scanned for every command its custom
+G-code can emit; the non-motion ones are now accepted (see `PASSIVE`/`SETUP_ONLY` in
+`gcode_parser.py`). The presets were then resolved (`scripts/resolve_prusa_profile.py`, with the
+real preset names as `*_settings_id`) and sliced by PrusaSlicer 2.8.1's CLI:
+
+| Printer / print preset / filament | Model | v0.4 `--check` result |
+| --- | --- | --- |
+| MK3S & MK3S+ / 0.20mm QUALITY @MK3 / Prusament PLA, PETG, ASA; Generic PLA, PETG, FLEX | coupon | stamp fits (154–181 moves) |
+| MK3S & MK3S+ / 0.10mm DETAIL, 0.15mm QUALITY, 0.15mm SPEED, 0.20mm SPEED, 0.30mm DRAFT @MK3 / Prusament PLA | coupon | stamp fits |
+| MK3S & MK3S+ 0.6 nozzle / 0.30mm QUALITY @0.6 nozzle MK3 / Prusament PLA | coupon | stamp fits |
+| 0.20mm QUALITY / PLA | holed bracket, 14 mm narrow tab (rotated 90°, full size), Ø50 disc, 30 mm block | stamp fits |
+| 0.20mm QUALITY / PLA | 3 copies of the holed bracket | 3 of 3 parts stamped |
+| 0.20mm QUALITY / PLA | 9 × 9 mm clip | safe skip: does not fit |
+| 0.20mm QUALITY / PLA | 0.6 mm plate (3 layers) | safe skip (new in v0.4): too thin, the roof would be the top surface |
+| 0.20mm QUALITY / PLA | bracket + disc + clip on one plate | 2 of 3 parts stamped |
+
+Three of these exports are now regression fixtures (`tests/test_shop_profiles.py`); the frozen
+build's smoke test stamps the official PLA export too. The underside SVG previews of the
+bracket, tab, disc and plate were inspected. Physical printing is still not implied.
+
+Other v0.4 checks on Linux: 167 tests (88 % statement coverage), Ruff lint and format, both
+PowerShell scripts parsed by PowerShell's own parser, one-folder PyInstaller build and packaged
+ZIP smoke test (stamp + MK3S stamp + JSON lookup). The UI screenshots in `docs/images/` were
+taken from the real windows on a virtual X display with Tk 8.6.
+
+Start-up of the frozen executable on this Linux machine (`--version`, warm):
+**0.11 s one-folder vs 0.66 s one-file**. A complete `--check` of the official MK3S coupon
+export with the one-folder build took **0.89 s** including start-up; the three-part plate took
+1.7 s through `uv run`. Windows timings remain to be measured ([handoff](windows-handoff.md)).
+
+GitHub Actions: every run ended in `startup_failure` with zero jobs because the account has
+no Actions billing. The workflows are now manual-only and builds are made locally.
+
+## Executed during implementation (v0.1–v0.3)
 
 Environment: Linux x86-64, Python 3.12.15; desktop interaction also exercised with Python
 3.14.7 and Tk 8.6.16 on a virtual X display. The source checkout's managed Python uses Tk 9;
 that build only exposed the fixed bitmap font on this machine, so native Tk 8.6 was used to
 inspect typography and capture the actual UI screenshots. No desktop configuration was changed.
 
-Latest automated run: **132 passing tests, 89% statement coverage**. Coverage is
+v0.3 automated run: **132 passing tests, 89% statement coverage**. Coverage is
 a description of exercised code, not a claim of complete safety or printer qualification.
 
 - Automated tests cover relative/absolute E, relative XYZ, G92, retraction conservation,
@@ -81,21 +122,15 @@ more conservative runtime baseline.
 
 ## Still to be verified
 
-- Windows and macOS CI execution and fresh-machine standalone tests. The private repository
-  is now hosted at `seb-krols/PrintMark`. Initial push and manual CI/Windows runs on
-  2026-10-22 ended in `startup_failure` before any job was created. No build logs or check
-  annotations were exposed by the API; Actions is enabled. Local actionlint validation passed.
-  See [Windows run](https://github.com/seb-krols/PrintMark/actions/runs/39834938542).
-  No native Windows build has succeeded yet. `Runner availability check` is a manual
-  diagnostic with no checkout or third-party actions to isolate runner startup problems;
-  [it also failed before creating a job](https://github.com/seb-krols/PrintMark/actions/runs/39835220914).
-  Both PowerShell scripts pass the native PowerShell parser. Account/Actions access needs
-  investigation in GitHub's signed-in UI; the API does not identify the cause.
-- The owner's exact Windows/PrusaSlicer version and both MK3S and Bambu printer profiles.
-- Interactive export on the actual Windows PCs; no-display fallback on their automation hosts.
-- Manual inspection of the exported file in PrusaSlicer G-code Viewer on the shop PC.
-- All physical tests: legibility, bead/ooze effects, bridging, adhesion, mechanical and mating
-  surface effects, and failed-print material sorting.
-- Network counters, proprietary Bambu commands/packaging, OrcaSlicer and arc fitting.
-
-Use `docs/lab-validation.md` and the coupon STL for the remaining lab work.
+- **Everything on Windows**: native test run, installer/upgrade/uninstall, the real PrusaSlicer
+  hook with the MK3S QUALITY preset, focus of the placement window, the "Not stamped" dialog,
+  console-window behaviour, DPI scaling, export timing with Defender. Step by step in
+  [Windows handoff](windows-handoff.md).
+- The shop's exact Windows/PrusaSlicer versions, print presets and Bambu workflow. PrusaSlicer
+  2.8.1 bundles no Bambu profiles; a Bambu export from the shop is needed.
+- Manual inspection of exported files in PrusaSlicer G-code Viewer on the shop PC.
+- All physical tests: legibility, bead/ooze effects, bridging, adhesion, top-surface effect,
+  mechanical and mating surfaces, failed-print sorting. Use the
+  [pilot checklist](pilot-checklist.md) and [lab validation plan](lab-validation.md).
+- Network counters, proprietary Bambu commands/packaging, OrcaSlicer and arc fitting remain
+  unsupported by design.

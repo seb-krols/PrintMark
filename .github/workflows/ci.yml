@@ -1,7 +1,7 @@
 name: Test
+# Manual-only: this private repository has no GitHub Actions minutes. Builds are made
+# locally (packaging/build_windows.ps1). Runs only if someone starts it deliberately.
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:

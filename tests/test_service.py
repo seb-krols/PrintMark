@@ -57,7 +57,7 @@ def test_cancel_and_invalid_drag_preserve_input(job_file, tmp_path):
             tmp_path / "config.toml",
             {},
             {},
-            choose=lambda f, s, p, *args: replace(p, x=9999),
+            choose=lambda f, s, p, *args: [replace(p[0], x=9999)],
         )
     assert job_file.read_bytes() == original
 
@@ -162,3 +162,63 @@ def test_hardlinked_lock_cannot_truncate_gcode(job_file, tmp_path):
     with pytest.raises(SafeSkip, match="different paths"):
         process(job_file, tmp_path / "config.toml", {"mode": "auto"}, {})
     assert job_file.read_bytes() == original
+
+
+def test_interactive_skip_explains_itself_but_auto_mode_stays_silent(job_file, tmp_path, notices):
+    job_file.write_text(coupon(width=5, depth=5))
+    config = str(tmp_path / "config.toml")
+    assert main(["--config", config, "--mode", "auto", str(job_file)]) == 0
+    assert notices == []
+    assert main(["--config", config, str(job_file)]) == 0
+    ((message, options),) = notices
+    assert "solid through the stamp depth" in message and not options.get("stamped")
+    save_settings(tmp_path / "config.toml", Settings(notify_skips=False))
+    assert main(["--config", config, str(job_file)]) == 0
+    assert len(notices) == 1
+
+
+def test_operator_hears_about_a_pending_audit(job_file, tmp_path, monkeypatch, notices):
+    import basemark.popup as popup
+
+    monkeypatch.setattr(popup, "choose_placement", lambda f, s, placed, *a, **k: placed)
+    monkeypatch.setattr(Counter, "finish", lambda _: (_ for _ in ()).throw(PermissionError("x")))
+    assert main(["--config", str(tmp_path / "config.toml"), str(job_file)]) == 0
+    ((message, options),) = notices
+    assert options == {"stamped": True}
+    assert "Excel" in message
+
+
+def test_network_storage_is_refused_before_any_change(job_file, tmp_path, monkeypatch):
+    import basemark.config as config
+
+    original = job_file.read_bytes()
+    monkeypatch.setattr(config, "is_network_path", lambda path: path.name == "counter.json")
+    with pytest.raises(SafeSkip, match="network drive"):
+        process(job_file, tmp_path / "config.toml", {"mode": "auto"}, {})
+    assert job_file.read_bytes() == original
+    assert not (tmp_path / "counter.json").exists()
+
+
+def test_unc_paths_count_as_network_storage(monkeypatch):
+    from pathlib import Path
+
+    import basemark.config as config
+
+    assert not config.is_network_path(Path("/home/lab/counter.json"))
+    monkeypatch.setattr(config.os, "name", "nt")
+    assert config.is_network_path(Path(r"\\fileserver\lab\counter.json"))
+
+
+def test_environment_variables_in_storage_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv("BASEMARK_TEST_DIR", str(tmp_path / "local"))
+    counter, log = Settings(counter_file="$BASEMARK_TEST_DIR/counter.json").paths(tmp_path)
+    assert counter == tmp_path / "local" / "counter.json"
+    assert log == tmp_path / "log.csv"
+
+
+def test_quiet_desktop_executable_can_be_the_slicer_hook(job_file, tmp_path):
+    from basemark.desktop import main as desktop
+
+    config = str(tmp_path / "config.toml")
+    assert desktop(["--config", config, "--mode", "auto", str(job_file)]) == 0
+    assert job_file.read_text().startswith("; BASEMARK stamp 001")

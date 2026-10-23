@@ -2,7 +2,9 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $originalAppData = $env:APPDATA
-$trial = Join-Path $env:RUNNER_TEMP ('BaseMark lab ' + [char]0x00E9 + ' ' + [guid]::NewGuid())
+# RUNNER_TEMP exists on GitHub runners; a local run uses the user's temp folder.
+$scratch = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
+$trial = Join-Path $scratch ('BaseMark lab ' + [char]0x00E9 + ' ' + [guid]::NewGuid())
 $install = Join-Path $trial 'Installed app'
 $env:APPDATA = Join-Path $trial 'User data'
 New-Item $trial -ItemType Directory -Force | Out-Null
@@ -21,9 +23,16 @@ try {
     & $binary --mode auto $job
     if ($LASTEXITCODE -ne 0) { throw 'Installed executable failed' }
     if (!(Get-Content $job -First 1).StartsWith('; BASEMARK stamp')) { throw 'No stamp produced' }
+    # Official MK3S "0.20mm QUALITY @MK3" output, including its M907 start/end G-code.
+    $official = Join-Path $trial ('MK3S quality ' + [char]0x2013 + ' PLA.gcode')
+    Copy-Item tests/fixtures/prusaslicer-2.8.1-mk3s-quality-pla.gcode $official
+    $elapsed = Measure-Command { & $binary --mode auto $official | Out-Host }
+    if ($LASTEXITCODE -ne 0) { throw 'Installed executable failed on MK3S output' }
+    if (!(Get-Content $official -First 1).StartsWith('; BASEMARK stamp T002')) { throw 'MK3S output not stamped' }
+    Write-Host ("Full export of the MK3S coupon took {0:N2} s (target: under 2 s)" -f $elapsed.TotalSeconds)
     $state = Join-Path $env:APPDATA 'BaseMark/counter.json'
     $log = Join-Path $env:APPDATA 'BaseMark/log.csv'
-    if ((Get-Content $state -Raw | ConvertFrom-Json).next -ne 2) { throw 'Counter did not advance' }
+    if ((Get-Content $state -Raw | ConvertFrom-Json).next -ne 3) { throw 'Counter did not advance' }
     $stateHash = (Get-FileHash $state).Hash
     $logHash = (Get-FileHash $log).Hash
     $desktop = Start-Process (Join-Path $install 'basemark-desktop.exe') -PassThru

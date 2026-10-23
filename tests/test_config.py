@@ -110,3 +110,33 @@ def test_windows_utf8_bom_config(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text('counter_prefix = "A"\n', encoding="utf-8-sig")
     assert load_settings(path).counter_prefix == "A"
+
+
+@pytest.mark.parametrize(
+    "commands",
+    [["G1"], ["M600"], ["M623"], ["M83"], ["T1"], ["m991"], ["M991 S0"], "M991", [7]],
+)
+def test_allowed_commands_cannot_include_motion_or_modes(commands):
+    with pytest.raises(SafeSkip):
+        Settings(allowed_commands=commands).validate()
+
+
+def test_allowed_commands_round_trip(tmp_path):
+    path = tmp_path / "config.toml"
+    save_settings(path, Settings(allowed_commands=["M991", "M1002"], stamp_all_parts=False))
+    settings = load_settings(path)
+    assert settings.allowed_commands == ["M991", "M1002"]
+    assert settings.stamp_all_parts is False
+    with pytest.raises(SafeSkip):
+        Settings(stamp_all_parts="yes").validate()
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        '"Tab\there\\nbasemark: layers=3"',  # literal control character
+        '"Odd \\q escape\\nbasemark: layers=3"',  # not valid JSON escaping
+    ],
+)
+def test_unusual_filament_notes_do_not_block_export(notes):
+    assert notes_overrides(notes) == {"layers": 3}

@@ -4,6 +4,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from shapely import union_all
 
 from basemark.config import load_settings
 from basemark.service import demo_data
@@ -26,8 +27,10 @@ def root():
 def test_placement_drag_resize_rotate_invalid_accept_and_skip(root):
     from basemark.popup import PlacementWindow
 
-    footprint, surface, placed, settings = demo_data()
-    app = PlacementWindow(root, footprint, surface, placed, settings, "PETG", "A042", demo=True)
+    footprint, regions, placements, settings = demo_data()
+    surface = union_all(regions)
+    placed = placements[0]
+    app = PlacementWindow(root, footprint, regions, placements, settings, "PETG", "A042", demo=True)
     root.update()
     assert app.status.cget("text").startswith("✓")
     assert app.ok.winfo_viewable()
@@ -47,7 +50,7 @@ def test_placement_drag_resize_rotate_invalid_accept_and_skip(root):
     assert app.result is None
     assert root.winfo_exists()
     app.auto()
-    assert app.placed.fits(surface)
+    assert all(p.fits(surface) for p in app.placements)
     app.skip()
     assert app.result is None
 
@@ -55,11 +58,54 @@ def test_placement_drag_resize_rotate_invalid_accept_and_skip(root):
 def test_placement_accept(root):
     from basemark.popup import PlacementWindow
 
-    footprint, surface, placed, settings = demo_data()
-    app = PlacementWindow(root, footprint, surface, placed, settings, "PETG", "A042")
+    footprint, regions, placed, settings = demo_data()
+    app = PlacementWindow(root, footprint, regions, placed, settings, "PETG", "A042")
     root.update()
     app.accept()
     assert app.result == placed
+
+
+def test_every_part_gets_a_stamp_and_each_can_be_removed(root):
+    from basemark.popup import PlacementWindow
+
+    footprint, regions, placed, settings = demo_data()
+    assert len(placed) == 2  # bracket and narrow tab
+    assert placed[1].angle == 90  # the tab only fits a quarter-turned label
+    app = PlacementWindow(root, footprint, regions, placed, settings, "PETG", "A042")
+    root.update()
+    assert app.status.cget("text") == "✓  All 2 stamps fit"
+    assert app.parts_label.cget("text") == "2 of 2 parts"
+    # Select the tab label by clicking it, then remove it.
+    x, y = app.screen(placed[1].x, placed[1].y)
+    app.start_drag(SimpleNamespace(x=x, y=y))
+    assert app.selected == 1
+    app.remove()
+    assert app.placements == [placed[0]]
+    app.remove()
+    assert str(app.ok.cget("state")) == "disabled"
+    app.accept()
+    assert app.result is None and root.winfo_exists()
+    app.auto()
+    assert len(app.placements) == 2
+    app.accept()
+    assert app.result == placed
+
+
+def test_overlapping_stamps_and_keyboard_nudge(root):
+    from basemark.popup import PlacementWindow
+
+    footprint, regions, placed, settings = demo_data()
+    app = PlacementWindow(root, footprint, regions, placed, settings, "PETG", "A042")
+    root.update()
+    start = app.placed
+    app.nudge(0.5, 0)
+    assert app.placed.x == start.x + 0.5
+    app.next_stamp()
+    assert app.selected == 1
+    app.placed = replace(app.placed, x=placed[0].x, y=placed[0].y, angle=0)
+    app.draw()
+    assert "overlap" in app.status.cget("text")
+    assert str(app.ok.cget("state")) == "disabled"
 
 
 def test_settings_save_and_hook(root, tmp_path):
@@ -123,3 +169,37 @@ def test_find_part_displays_export_without_consuming_id(root, tmp_path, job_file
     app.find_part()
     assert "No matching ID" in app.lookup_result.get("1.0", "end")
     assert (tmp_path / "counter.json").read_bytes() == before
+
+
+def test_saving_settings_never_commits_a_pending_journal(root, tmp_path):
+    from basemark.counter import LOG_FIELDS, Counter
+    from basemark.settings_ui import SettingsWindow
+
+    final = tmp_path / "final.gcode"
+    final.write_bytes(b"after")
+    row = dict.fromkeys(LOG_FIELDS, "") | {
+        "transaction": "t",
+        "id": "001",
+        "gcode_filename": str(final),
+    }
+    with Counter(tmp_path / "counter.json") as counter:
+        counter.prepare(tmp_path / "gone.gcode", b"before", b"after", row, tmp_path / "log.csv")
+    journal = (tmp_path / "counter.json").read_bytes()
+    app = SettingsWindow(root, tmp_path / "config.toml")
+    app.values["counter_prefix"].set("C")
+    app.values["allowed_commands"].set("m991; M1002")
+    app.save()
+    assert app.feedback.cget("text").startswith("Saved")
+    assert load_settings(tmp_path / "config.toml").allowed_commands == ["M991", "M1002"]
+    assert (tmp_path / "counter.json").read_bytes() == journal
+    assert not (tmp_path / "log.csv").exists()
+
+
+def test_settings_open_while_an_export_holds_the_counter(root, tmp_path):
+    from basemark.counter import Counter
+    from basemark.settings_ui import SettingsWindow
+
+    (tmp_path / "counter.json").write_text('{"next": 7, "pending": null}')
+    with Counter(tmp_path / "counter.json"):
+        app = SettingsWindow(root, tmp_path / "config.toml")
+    assert app.values["counter_next"].get() == "7"

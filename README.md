@@ -1,190 +1,177 @@
 # PrintMark / BaseMark
 
-**Material identity, printed in.** Automatic material and part-ID stamps for PrusaSlicer.
+**Material identity, printed in.** BaseMark is a PrusaSlicer post-processor that stamps the
+filament type and a running part ID into the **bottom layers** of every print, for example
+`>PETG< A042`. The text is recessed into the underside, so even a failed print that kept its
+base still says what it is made of when it reaches the recycling bin.
 
-BaseMark removes small sections of extrusion from the bottom layers of a part to mark it
-with its selected filament and a running identifier, such as `>PETG< A042`. Even a failed
-print that retains its stamped base can carry its material identity into the recycling stream.
+Built at the UBC IGEN 3D Print Shop by Sebastians Krols. PrintMark is the repository;
+BaseMark is the application.
 
-Built at the UBC IGEN 3D Print Shop by Sebastians Krols.
+![Placement window: every part on the plate gets a stamp, shown as read from below](docs/images/placement.png)
 
-**Status: v0.3 lab pilot.** PrintMark is the repository; BaseMark is the application name.
-Software verification is separate from physical qualification.
-MK3S and Bambu plain-G-code workflows must be checked with the shop's actual profiles.
-This is not yet a production-qualified printer accessory.
+> **Status: v0.4 lab pilot.** Real PrusaSlicer 2.8.1 output from the official
+> `Original Prusa i3 MK3S & MK3S+` / `0.20mm QUALITY @MK3` presets (PLA, PETG, ASA, FLEX, every
+> MK3 layer-height preset, 0.6 mm nozzle) is tested and stamps. Native Windows builds and
+> physical printing are **not yet qualified**. See [what still needs Windows](docs/windows-handoff.md)
+> and the [print-shop pilot checklist](docs/pilot-checklist.md).
 
-![BaseMark placement window, showing a stamp from below](docs/images/placement.png)
+## How it works
 
-## Start here
+1. PrusaSlicer exports a job and runs BaseMark on the temporary G-code file.
+2. BaseMark reads the selected filament type, finds the first-layer footprint of **each
+   separate part** and the area that is solid through the stamp depth plus a roof layer.
+3. A placement window shows the stamps **from below** (as you will read them). Drag, resize,
+   rotate or remove them, or press **Enter**. In automatic mode there is no window.
+4. BaseMark removes the extrusion under the mirrored lettering in the first 1–3 layers,
+   writes the file atomically, advances the counter and appends a CSV record.
 
-Windows packaging is implemented; the first GitHub build is currently blocked by a
-`startup_failure` before jobs start. No Windows artifact is available yet. See the
-[verification record](docs/verification.md) for the current evidence.
+Anything uncertain is a **safe skip**: the export continues **unchanged** and no ID is used.
+In interactive mode a dialog tells the operator why ("Not stamped: …").
 
-1. Download the artifact from the latest successful [Windows build](https://github.com/seb-krols/PrintMark/actions/workflows/windows.yml)
-   and run its `basemark-…-setup.exe`. A portable ZIP is also included; neither needs Python.
-2. Open **BaseMark Settings** from Start, assign each PC a unique prefix (`A`, `B`, …), and
-   copy the command from **PrusaSlicer setup** into your print preset's post-processing scripts.
-3. Export a small coupon with plain G-code and arc fitting disabled. Check **Diagnostics**,
-   inspect the final output in G-code Viewer, then qualify it on your printer and sheet.
+## Quick start (print shop, Windows)
 
-**[Windows installation and troubleshooting guide →](INSTALL.md)**
+1. Install BaseMark from the Windows installer (see [INSTALL.md](INSTALL.md); no Python needed).
+2. Open **BaseMark Settings** from the Start menu. Give the PC a unique prefix (`A`, `B`, …).
+3. Under **PrusaSlicer setup**, click **Copy command** and paste it into PrusaSlicer:
+   *Print Settings → Output options → Post-processing scripts* (Expert mode). Save the preset.
+4. In PrusaSlicer, export plain `.gcode` (binary G-code **off**, arc fitting **off**).
+5. Slice the [test coupon](examples/basemark-coupon.stl), place the stamp, export, and inspect
+   the result in PrusaSlicer's **G-code Viewer** before printing.
 
-Windows builds include a per-user installer, a quiet settings launcher and a console executable
-for the slicer hook. They are currently unsigned. macOS/Linux portable executables can be
-built by the release workflow; macOS builds are not notarized `.app` bundles.
+Follow the [pilot checklist](docs/pilot-checklist.md) for the first day of shop testing.
 
-PrusaSlicer waits for the placement window. Drag the stamp, use **+/−** to resize,
-**R** to rotate 90°, or choose **Auto place**. **Enter** applies; **Esc** or **Skip label**
-exports unchanged and consumes no ID. Both the footprint and text are shown **from below**.
-The G-code itself contains mirrored text. A missing display falls back to auto placement.
-Automatic placement tries horizontal and 90° orientations at each size before shrinking,
-so tall, narrow parts can retain full-size lettering.
+## Day-to-day use
 
-## Find a part from its printed ID
+| Task | How |
+| --- | --- |
+| Stamp a job | Export as usual; the placement window opens. **Enter** applies. |
+| Skip one job | **Skip label** / **Esc**. Nothing changes and no ID is used. |
+| Skip one part on a plate | Click its stamp, then **Remove** / **Del**. |
+| Fine adjustment | Arrow keys move 0.5 mm (Shift: 2 mm), **R** rotates, **+/−** resizes, **Tab** selects the next stamp. |
+| Identify a part | **Settings → Find part**, type the ID. `?` stands in for an unreadable character (`A0?2`). |
+| Back up the records | **Settings → Identity & records → Back up records…** (ZIP of settings, counter and log). |
+| See what happened | **Settings → Diagnostics** shows the last export result. |
 
-Open **Settings → Find part** and enter the complete ID, such as `A042`. The result shows the
-material, export time, filename, object names, computer and output hash from the saved CSV.
-Search is exact and case-sensitive; prefixes and leading zeros matter. It reads the local log,
-so use the originating PC or a copy of its CSV. It records an export, not proof of a finished print.
+![Find a part from its printed ID](docs/images/find-part.png)
 
-```sh
-basemark --lookup A042
-basemark --lookup A042 --json
-basemark --log-file /path/to/copied-log.csv --lookup A042
-```
+Part lookup is forgiving: an exact match wins, otherwise IDs that differ only in case or
+leading zeros are listed with a note. Each PC keeps its own CSV, so search on the PC whose
+prefix is printed on the part (or a copy of its log with `--log-file`).
 
-Lookup does not change files or consume an ID. Exit 0 means found; exit 1 means not found or
-the log could not be read (check stderr). Duplicate legacy records are all displayed explicitly.
+## What is supported
 
-![Looking up a printed part in the local audit history](docs/images/find-part.png)
+| Supported | Safe skip (export unchanged) |
+| --- | --- |
+| PrusaSlicer plain-text G-code; PrusaSlicer comments for layers, features and widths | Binary `.bgcode`, `.gcode.3mf`, arcs (`G2/G3`), firmware retraction, volumetric E |
+| One extruder and one filament type | Multi-material/tool changes, colour changes (`M600`) mid-print |
+| Relative or absolute E, `G90/G91`, `G92 E` | Sequential "complete objects" printing, vase mode |
+| Every separate part on the plate, up to 24 (same ID on each) | Parts too small for the minimum text, sparse bottoms |
+| Official Prusa printer start/end G-code (`M907`, `M572`, `M593`, `M862.x`, …) | Unknown commands. Each check lists **all** of them at once. |
+| A stamp needs solid layers through its depth, a solid roof **and** a layer above the roof | Parts too thin: the roof would be the visible top surface |
 
-## Develop or try it from source
+Unknown **non-motion** M-codes from a reviewed printer profile (for example a Bambu layer
+notification) can be allowed in **PrusaSlicer setup → Extra allowed M-codes**. Motion,
+mode, tool, filament and conditional-execution codes can never be allowed.
 
-```sh
-uv sync --extra dev
-uv run basemark --demo
-uv run basemark --settings
-uv run pytest
-uv run ruff check .
-```
-
-Python 3.11+ and Tk are required for source installations. On Linux, install your distribution's
-Python Tk package if necessary. `uv` is optional: `python -m pip install -e '.[dev]'` also works.
-
-```sh
-# SVG preview: no G-code modification and no counter increment
-basemark --mode auto --dry-run --preview-output preview.svg job.gcode
-
-# Stamp a copy for inspection
-basemark --mode auto --prefix A job-copy.gcode
-
-# Per-job opt-out (bypasses even an invalid config)
-basemark --off job.gcode
-
-# Run from PrusaSlicer once to check actual profile/environment values
-basemark --dump-env job.gcode
-```
-
-Run `basemark --help` for arguments. The input path is the **last argument** when invoked
-by PrusaSlicer. Its temporary file is atomically replaced only after all validation succeeds.
-Standalone use reads PrusaSlicer's embedded config if environment variables are absent.
+This is **toolpath subtraction**, not reslicing: no retractions or bridge planning are added.
+The bead width and ooze soften the lettering; readability, adhesion and roof quality must be
+measured on real prints ([lab validation plan](docs/lab-validation.md)). The `>PLA<` style is
+not a claim of ISO certification. A label is only as accurate as the selected filament profile.
 
 ## Settings
 
-Precedence: **built-in defaults → TOML config → filament notes → CLI arguments**.
+The settings window writes `config.toml`. Precedence: **defaults → config file → filament
+notes → command-line options**. A commented example is in [examples/config.toml](examples/config.toml).
 
-Config locations:
-
-- Windows: `%APPDATA%\BaseMark\config.toml`
-- Linux/macOS: `~/.config/basemark/config.toml` (respects `XDG_CONFIG_HOME`)
-- Any OS: `--config /path/to/config.toml`
-
-The settings window writes the TOML file. A complete example is [examples/config.toml](examples/config.toml).
-Filament notes can contain `basemark: layers=2; size=6; label=PETG`. `label` is an explicit
-operator override; use it only when it accurately describes the filament. Material aliases
-can also be configured with `material_map = { PET = "PETG" }`.
-
-![BaseMark lab settings](docs/images/settings.png)
+![Lab settings](docs/images/settings.png)
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Master switch |
-| `mode` | `"interactive"` | Placement popup or `"auto"` |
-| `template` | `">{material}< {id}"` | Requires material and ID; also supports date and prefix |
-| `text_height_mm` | `6.0` | Font cap height, 4–12 mm |
-| `min_text_height_mm` | `4.0` | Minimum auto-shrink size |
+| `mode` | `"interactive"` | Placement window, or `"auto"` (never asks) |
+| `template` | `">{material}< {id}"` | Must contain `{material}` and `{id}`; `{date}`, `{prefix}` optional |
+| `text_height_mm` / `min_text_height_mm` | `6.0` / `4.0` | Cap height; auto placement rotates 90° before shrinking |
 | `layers` | `2` | Recess depth, 1–3 layers |
-| `margin_mm` | `2.0` | Distance from first-layer edges/holes; at least 0.5 mm |
-| `counter_prefix` | `""` | Unique computer identifier |
-| `counter_digits` | `3` | Minimum zero-padding; never truncates larger IDs |
-| `counter_next` | `1` | Starting value / lower bound; stored counter is authoritative |
-| `counter_file` | `""` | Defaults to `counter.json` next to config |
-| `log_file` | `""` | Defaults to `log.csv` next to config |
-| `material_map` | `{}` | Explicit filament-name aliases |
-| `label` | `""` | Optional explicit material-name override |
+| `margin_mm` | `2.0` | Keep-out from part edges and holes (≥ 0.5) |
+| `stamp_all_parts` | `true` | Stamp every separate part; `false` = largest part only |
+| `notify_skips` | `true` | Interactive mode: explain a skipped export in a dialog |
+| `counter_prefix` | `""` | Unique per slicing PC |
+| `counter_digits` / `counter_next` | `3` / `1` | Zero padding (never truncates) / lower bound for the counter |
+| `counter_file` / `log_file` | `""` | Default `counter.json` / `log.csv` beside the config. `%VAR%` and `~` expand. **Local disk only.** |
+| `material_map` | `{}` | Aliases, e.g. `{ PET = "PETG" }` |
+| `label` | `""` | Explicit material override |
+| `allowed_commands` | `[]` | Reviewed non-motion M-codes, e.g. `["M991"]` |
 
-Relative counter/log paths resolve beside the config file. Use **local disks** for this pilot;
-network shares and cross-machine coordination are outside this release. The counter cannot
-be moved backwards through settings. For a new numbering series, choose a new prefix and
-counter file. `{id}` includes the prefix; `{prefix}{id}` will deliberately repeat it.
+Config locations: Windows `%APPDATA%\BaseMark\config.toml`; Linux/macOS
+`~/.config/basemark/config.toml`; any OS `--config PATH`. Filament notes may contain a line
+such as `basemark: layers=2; size=6; label=PETG` for per-filament settings.
 
-The CSV records ID, UTC time, material, final export name when available, object comments,
-hostname, layer count, text height, removed filament length and output SHA-256. A journal
-recovers interruptions between file replacement and counter/log updates. See
-[recovery procedures](docs/recovery.md) before manually altering counter files.
-Before replacing G-code, BaseMark checks that the CSV is readable and the proposed ID is not
-already recorded. Losing/resetting a counter therefore cannot reuse an ID present in that log.
-Keep the history backed up: this check cannot detect IDs from a deleted or different CSV.
+## Records and recovery
 
-The **Diagnostics** tab shows the last export result, checks an original G-code file without
-consuming an ID, and recovers interrupted audits from an exact matching final export.
-`basemark --check job.gcode` performs the same compatibility check (exit 2 on unsupported input).
+Every stamp appends a CSV row: ID, UTC time, material, final file name, object names,
+computer, layers, smallest text height, removed filament and the output SHA-256. Before the
+G-code is replaced BaseMark checks that the CSV is readable and that the ID is unused, so a
+lost counter cannot silently reuse a logged ID. A journal recovers an export interrupted
+between replacing the file and writing the record; see [recovery](docs/recovery.md).
 
-![Export diagnostics and counter recovery](docs/images/diagnostics.png)
+![Diagnostics: last export, profile check and recovery](docs/images/diagnostics.png)
 
-`--dump-env` writes relevant slicer variables to `environment.json` beside the config and
-does not stamp. It omits unrelated slicer settings such as host credentials. `--dump-all-env`
-is an explicit full SLIC3R diagnostic dump and **may contain secrets**; review before sharing.
+## Command line
 
-## Supported scope and safe skips
+```sh
+basemark job.gcode                            # what PrusaSlicer runs (file is the last argument)
+basemark --check job.gcode                    # compatibility check: no change, no ID (exit 2 = cannot stamp)
+basemark --mode auto --dry-run --preview-output stamp.svg job.gcode   # SVG of the stamps
+basemark --lookup A042 [--json]               # find a part; ? = unreadable character
+basemark --backup D:\BaseMarkBackups          # ZIP of settings, counter and log
+basemark --recover-from final.gcode           # finish an interrupted audit
+basemark --dump-env job.gcode                 # save the slicer's relevant settings (no stamp)
+basemark --off job.gcode                      # per-job opt-out, even with a broken config
+basemark --settings | --demo | --help
+```
 
-- PrusaSlicer layer, feature and width comments; single material, single tool, linear planar
-  extrusion; explicit `G90`/`G91`, `M82`/`M83`, and `G92 E` handling.
-- Largest **deposited first-layer island**, preserving holes and excluding skirt, brim, purge,
-  support and wipe paths. Multiple separate islands receive **one stamp total**.
-- Requires solid deposited coverage through all stamped layers **and a solid roof layer**.
-  Thin parts, sparse bottoms, narrow footprints and labels that do not fit are skipped.
-- Unsupported or uncertain input leaves G-code unchanged, warns on stderr and exits 0.
-  Invalid CLI syntax exits nonzero, so a broken hook is visible instead of silently ignored.
-- Arcs, binary `.bgcode`, `.gcode.3mf`, sequential objects, vase mode, multiple tools/materials,
-  unknown commands, firmware retraction and volumetric E are safe skips.
-- After `G90`/`G91`, require explicit `M82`/`M83` because firmware interpretations differ.
-- Absolute-E edits insert `G92 E…` to restore the original logical coordinate. Later original
-  lines remain byte-identical. No actual compensating extrusion is added.
+Skips exit 0 so a label never blocks a print export. Invalid command-line syntax exits non-zero
+so a broken hook is visible. `--dump-all-env` writes every `SLIC3R_` variable and **may contain
+printer-host credentials**.
 
-This is **toolpath subtraction**, not a reslice: no new bridge planning or retractions are
-generated. Finite bead width and ooze can soften lettering. Adhesion, thin walls, sealing
-surfaces, strength and bridge quality need physical testing. The claim “must never corrupt a
-print” is a design goal, not a guarantee that software testing can establish.
+## Development
 
-PrusaSlicer's preview remains pre-processing; reopen the output in G-code Viewer.
-The symbol style `>PLA<` / `>PETG<` is not a claim of ISO certification or material verification.
-The label is only as accurate as the selected filament/profile.
+```sh
+uv sync --extra dev
+uv run pytest            # 167 tests; Tk tests skip without a display
+uv run ruff check . && uv run ruff format --check .
+uv run basemark --demo
+uv run pyinstaller --noconfirm --clean packaging/basemark.spec   # one-folder build in dist/BaseMark
+```
 
-## Project and release
+Python 3.11+ with Tk. Regression fixtures are real PrusaSlicer 2.8.1 exports; regenerate them
+with `scripts/regenerate_fixtures.py` (the official MK3S presets are resolved by
+`scripts/resolve_prusa_profile.py`). `scripts/generate_shapes.py` writes extra test models
+(holed bracket, narrow tab, disc, thin plate, small clip). Read the
+[architecture notes](docs/architecture.md) and [verification record](docs/verification.md).
 
-The implementation uses Python, Shapely, fontTools, Tkinter, TOML, a local journal and CSV.
-No cloud service, database server, telemetry or accounts are needed. Read the
-[architecture decisions](docs/architecture.md), [lab test plan](docs/lab-validation.md),
-and [verification report](docs/verification.md).
+The Windows installer is built locally on a Windows PC with `packaging/build_windows.ps1`;
+see the [Windows handoff](docs/windows-handoff.md). The repository does not rely on GitHub
+Actions (no CI minutes); the workflow files are manual-only.
 
-CI tests Windows, macOS and Linux. Every main-branch push builds and tests a Windows installer.
-A version tag builds portable executables with PyInstaller
-and stages a **draft** GitHub release for review. MIT covers project code; the bundled
-unmodified Lato Bold font retains its [SIL Open Font License](src/basemark/assets/OFL.txt).
+## Repository layout
 
-For recognition, publish reproducible test results and real underside photos, then discuss
-the results with slicer maintainers. For a paid offering, installation, lab onboarding,
-support, managed profiles and eventually a shared job registry are possible extensions.
-Keep the tested offline stamping engine useful on its own. See [roadmap](docs/roadmap.md).
+```text
+src/basemark/      the application: G-code parser/writer, geometry, placement, counter, UI
+tests/             pytest suite; tests/fixtures/ holds real PrusaSlicer exports (do not print)
+packaging/         PyInstaller spec and entry points, Windows build/installer/install test,
+                   release packaging and smoke test
+scripts/           developer tools: fixture regeneration, PrusaSlicer profile resolver,
+                   test-model generators
+examples/          test coupon STL, commented config.toml, lab results sheet
+docs/              user and engineering documentation (index: docs/README.md)
+licenses/          third-party runtime licences shipped with the builds
+.github/workflows/ manual-only CI, Windows installer and release workflows (not run by default)
+```
+
+## Licence
+
+MIT for project code. The bundled, unmodified Lato Bold font keeps its
+[SIL Open Font License](src/basemark/assets/OFL.txt). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Roadmap and possible extensions: [docs/roadmap.md](docs/roadmap.md).

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from shapely import affinity, contains_xy
+from shapely import affinity, contains_xy, prepare
 from shapely.geometry import Point, box
 from shapely.ops import polylabel
 
@@ -31,6 +31,7 @@ class Placement:
 
 
 def auto_place(text: str, surface, height: float, minimum: float) -> Placement:
+    prepare(surface)
     regions = sorted(polygons(surface), key=lambda p: p.area, reverse=True)[:8]
     candidates = []
     for region in regions:
@@ -61,3 +62,32 @@ def auto_place(text: str, surface, height: float, minimum: float) -> Placement:
                 _, best = max(fits, key=lambda item: item[0])
                 return Placement(text, size, best.x, best.y, angle)
     raise SafeSkip("label does not fit the largest island at the minimum text height")
+
+
+def auto_place_all(text: str, regions, height: float, minimum: float) -> list[Placement]:
+    """One label per part region; parts too small for the minimum size stay unlabelled."""
+    placements = []
+    for region in regions:
+        try:
+            placements.append(auto_place(text, region, height, minimum))
+        except SafeSkip:
+            continue
+    if not placements:
+        raise SafeSkip(
+            f"the label does not fit on any part, even at {minimum:g} mm; the bottom is too "
+            "small or narrow, or holes are in the way"
+        )
+    return placements
+
+
+def placement_problem(placements, surface) -> str:
+    """Empty when every label sits on the safe surface without touching another label."""
+    if not placements:
+        return "no stamps are placed"
+    boxes = [p.geometry.envelope for p in placements]
+    if not all(surface.covers(box) for box in boxes):
+        return "placement is outside the solid surface or margin"
+    for i, first in enumerate(boxes):
+        if any(first.intersects(second) for second in boxes[i + 1 :]):
+            return "two stamps overlap"
+    return ""

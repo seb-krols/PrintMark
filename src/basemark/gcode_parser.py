@@ -27,38 +27,49 @@ PART_TYPES = {
 }
 SOLID_TYPES = PART_TYPES - {"Internal infill"}
 # Only commands with known non-positional semantics are allowed after slicing starts.
+# Each entry was checked against the commands PrusaSlicer's bundled Prusa profiles emit.
 PASSIVE = {
-    "G4",
-    "G21",
-    "M73",
+    "G4",  # dwell
+    "G21",  # millimetre units (G20 inches is rejected)
+    "M73",  # progress / remaining time
+    "M74",  # MK4/XL extruded weight hint for input shaping
+    "M75",  # print job timer start
+    "M76",  # print job timer pause
+    "M77",  # print job timer stop
+    "M84",  # disable motors
     "M104",
     "M109",
     "M140",
-    "M190",
+    "M190",  # temperatures
     "M106",
-    "M107",
+    "M107",  # fans
+    "M117",
+    "M118",  # display / host messages
+    "M142",  # heatbreak fan temperature (Prusa buddy firmware)
     "M201",
     "M203",
     "M204",
-    "M205",
+    "M205",  # motion limits
     "M220",
-    "M221",
-    "M900",
-    "M400",
-    "M117",
-    "M118",
-    "M486",
+    "M221",  # speed / flow factors
+    "M300",  # beep
+    "M400",  # wait for moves
+    "M486",  # object labels for cancel-object
+    "M572",  # pressure advance (Prusa buddy / RepRap)
+    "M593",  # input shaping
     "M862",
-    "M84",
-    "M300",
+    "M900",  # linear advance
+    "M907",  # extruder motor current: MK3 QUALITY/DETAIL/SPEED/DRAFT presets
 }
 SETUP_ONLY = {
-    "M115",
-    "M92",
-    "M301",
-    "M304",
-    "M302",
     "M17",
+    "M92",
+    "M115",
+    "M301",
+    "M302",
+    "M304",
+    "M555",  # print area hint for mesh levelling
+    "M569",  # stepper driver mode
     "M862.1",
     "M862.2",
     "M862.3",
@@ -66,6 +77,9 @@ SETUP_ONLY = {
     "M862.5",
     "M862.6",
 }
+# allowed_commands may add reviewed M-codes only. These M-codes change E mode, offsets,
+# levelling, filament, tools or conditional/macro execution and can never be added.
+NEVER_ALLOWED = re.compile(r"^M(8[23]|20\d|42\d|60\d|62\d(\.\d+)?|70\d|98|99)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +122,14 @@ class Program:
     newline: str
 
 
-def parse(text: str, default_width: float = 0.45, *, retain_layers: int | None = None) -> Program:
+def parse(
+    text: str,
+    default_width: float = 0.45,
+    *,
+    retain_layers: int | None = None,
+    allowed: frozenset[str] = frozenset(),
+) -> Program:
+    """Interpret the whole file. ``allowed`` adds reviewed non-motion commands."""
     if "; BASEMARK stamp " in text:
         raise SafeSkip("this file already carries a BaseMark stamp")
     lines = text.splitlines(keepends=True)
@@ -119,6 +140,7 @@ def parse(text: str, default_width: float = 0.45, *, retain_layers: int | None =
     layer, feature, width, wipe = -1, "", default_width, False
     z_hint, last_z_hint = None, -math.inf
     moves, objects = [], []
+    unknown: dict[str, str] = {}
     for index, line in enumerate(lines):
         stripped = line.strip()
         if stripped == ";LAYER_CHANGE":
@@ -252,10 +274,18 @@ def parse(text: str, default_width: float = 0.45, *, retain_layers: int | None =
                 raise SafeSkip("multiple tools are unsupported")
             if layer >= 0:
                 raise SafeSkip("tool selection inside a print is unsupported")
-        elif layer >= 0 and command not in PASSIVE:
-            raise SafeSkip(f"unsupported in-print command {command} at line {index + 1}")
-        elif command not in PASSIVE and command not in SETUP_ONLY:
-            raise SafeSkip(f"unsupported setup command {command}")
+        elif command in PASSIVE or command in allowed or (layer < 0 and command in SETUP_ONLY):
+            pass
+        else:
+            # Keep interpreting so one check reports every unknown command, not just the first.
+            where = "in-print" if layer >= 0 else "setup"
+            unknown.setdefault(command, f"{where} command {command} at line {index + 1}")
+    if unknown:
+        listed = list(unknown.values())
+        more = f" and {len(listed) - 8} more" if len(listed) > 8 else ""
+        raise SafeSkip(
+            "unsupported " + ", ".join(listed[:8]) + more + " (see INSTALL.md troubleshooting)"
+        )
     if layer < 0 or not any(m.part and m.layer == 0 for m in moves):
         raise SafeSkip("no PrusaSlicer first-layer part extrusion found")
     return Program(lines, moves, layer + 1, objects, "\r\n" if "\r\n" in text else "\n")

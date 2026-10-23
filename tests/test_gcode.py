@@ -8,7 +8,7 @@ from conftest import coupon
 from shapely.geometry import Point, box
 
 from basemark.errors import SafeSkip
-from basemark.footprint import layer_footprint, placement_surface
+from basemark.footprint import layer_footprint, placement_surfaces
 from basemark.gcode_parser import parse
 from basemark.gcode_writer import rewrite
 from basemark.placement import auto_place
@@ -133,10 +133,10 @@ def test_sequential_and_vase_fail_closed(gcode):
 
 def test_requires_roof_and_solid_bottom(gcode):
     with pytest.raises(SafeSkip, match="roof"):
-        placement_surface(parse(coupon(layers=2)), 2, 2)
+        placement_surfaces(parse(coupon(layers=3)), 2, 2)
     sparse = gcode.replace(";TYPE:Solid infill", ";TYPE:Internal infill")
     with pytest.raises(SafeSkip, match="solid"):
-        placement_surface(parse(sparse), 2, 2)
+        placement_surfaces(parse(sparse), 2, 2)
 
 
 def test_wipe_extrusions_are_protected(gcode):
@@ -163,7 +163,7 @@ def test_random_rectangles_conserve_e(seed):
 
 def test_actual_text_can_be_placed_and_stamped(gcode):
     program = parse(gcode)
-    _, surface = placement_surface(program, 2, 2)
+    surface = placement_surfaces(program, 2, 2).regions[0]
     label = auto_place(">PLA< A001", surface, 6, 4)
     result = rewrite(program, label.geometry, 2, "A001")
     assert result.changed_moves > 10
@@ -176,3 +176,37 @@ def test_memory_optimization_still_validates_entire_tail(gcode):
     assert limited.layers == 4
     with pytest.raises(SafeSkip, match="G2"):
         parse(gcode.replace("M84", "G2 X1 Y2 E1 I1 J0"), retain_layers=3)
+
+
+def test_prusa_profile_commands_are_accepted(gcode):
+    # Commands emitted by PrusaSlicer's bundled Prusa printer profiles.
+    setup = "M555 X10 Y10 W80 H40\nM569 S1 X Y\nM907 E430\n"
+    in_print = "M907 E538\nM572 S0.036\nM593 X T2 F49.4\nM142 S36\nM74 W12.5\nM77\n"
+    source = setup + gcode.replace("M104 S0\n", in_print + "M104 S0\n")
+    assert parse(source).layers == 4
+
+
+def test_every_unknown_command_is_reported_in_one_check(gcode):
+    source = "M1002 gcode_claim_action : 2\n" + gcode.replace(
+        ";TYPE:Solid infill", ";TYPE:Solid infill\nM991 S0 P0", 1
+    ).replace("M84", "M991 S0 P9\nM84")
+    with pytest.raises(SafeSkip) as exc:
+        parse(source)
+    message = str(exc.value)
+    assert "setup command M1002 at line 1" in message
+    assert "in-print command M991" in message
+    assert message.count("M991") == 1  # first occurrence only
+
+
+def test_reviewed_m_codes_can_be_allowed(gcode):
+    source = gcode.replace(";TYPE:Solid infill", ";TYPE:Solid infill\nM991 S0 P0", 1)
+    with pytest.raises(SafeSkip):
+        parse(source)
+    assert parse(source, allowed=frozenset({"M991"})).layers == 4
+
+
+def test_thin_part_roof_must_not_be_the_top_surface():
+    # Three layers: a two-layer stamp would leave the roof as the visible top skin.
+    with pytest.raises(SafeSkip, match="too thin"):
+        placement_surfaces(parse(coupon(layers=3)), 2, 2)
+    assert placement_surfaces(parse(coupon(layers=3)), 1, 2).regions

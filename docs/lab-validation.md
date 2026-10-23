@@ -2,6 +2,9 @@
 
 Owner: Sebastians Krols, UBC IGEN 3D Print Shop.
 
+Start with the one-page [pilot checklist](pilot-checklist.md); this document is the full matrix
+that follows once the first coupons pass.
+
 ## Before the first print
 
 1. Record PrusaSlicer version, exact printer/model, firmware, nozzle, sheet and filament profile.
@@ -30,7 +33,7 @@ Use the shop's already approved sheet preparation and temperature procedures.
 | Depth | 1, 2, 3 layers |
 | Cap height | 4, 6, 8 mm |
 | Nozzle | Start with the shop's 0.4 mm nozzle |
-| Shape | Coupon; narrow tab; holed part; several objects; small part that should skip |
+| Shape | Coupon; narrow tab; holed part; several objects (one stamp each); small part that should skip; thin part (≤ N+2 layers) that should skip |
 | Comparison | Unstamped control for each material/sheet |
 | Partial print | Deliberately stopped coupon after its stamped base has formed |
 

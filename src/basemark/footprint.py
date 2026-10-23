@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from shapely import buffer, union_all
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString
 
 from .errors import SafeSkip
 from .gcode_parser import SOLID_TYPES, Program
@@ -32,27 +34,58 @@ def polygons(geometry):
             yield from polygons(part)
 
 
-def placement_surface(program: Program, layers: int, margin: float):
-    if program.layers <= layers:
-        raise SafeSkip("the part needs at least one solid roof layer above the stamp")
+def too_thin(layers: int) -> str:
+    return (
+        f"the part is too thin for a {layers}-layer stamp: it needs at least {layers + 2} "
+        "layers (stamp, solid roof and one more), or the roof would show on top; "
+        "use fewer layers or print it unlabelled"
+    )
+
+
+# Bounds the work on crowded plates; the largest parts are labelled first.
+MAX_PARTS = 24
+
+
+@dataclass(frozen=True)
+class Surfaces:
+    footprint: object  # deposited first layer, every part
+    regions: list  # safe label region per part, largest part first
+    parts: int  # separate first-layer islands on the plate
+
+
+def placement_surfaces(
+    program: Program, layers: int, margin: float, *, all_parts: bool = True
+) -> Surfaces:
+    if program.layers < layers + 2:
+        raise SafeSkip(too_thin(layers))
     footprint = layer_footprint(program, 0)
-    islands = list(polygons(footprint))
+    islands = sorted(polygons(footprint), key=lambda p: p.area, reverse=True)
     if not islands:
         raise SafeSkip("no first-layer island")
-    largest = max(islands, key=lambda p: p.area)
-    safe = largest.buffer(-margin)
     # Require deposited solid material through the recess AND the roof. This also
     # avoids putting a two-layer stamp through a thin tab or into sparse infill.
-    for layer in range(layers + 1):
-        solid = layer_footprint(program, layer, solid_only=True)
-        safe = safe.intersection(solid)
-    if safe.is_empty or safe.area < 4:
-        raise SafeSkip("no solid surface through the stamp depth and its roof")
-    return footprint, safe
-
-
-def largest_polygon(geometry) -> Polygon:
-    parts = list(polygons(geometry))
-    if not parts:
-        raise SafeSkip("no usable placement region")
-    return max(parts, key=lambda p: p.area)
+    solid = [layer_footprint(program, layer, solid_only=True) for layer in range(layers + 1)]
+    try:
+        above = layer_footprint(program, layers + 1)
+    except SafeSkip:
+        above = None
+    regions, thin = [], 0
+    for island in islands[:MAX_PARTS] if all_parts else islands[:1]:
+        safe = island.buffer(-margin)
+        for layer in solid:
+            safe = safe.intersection(layer)
+        if safe.is_empty or safe.area < 4:
+            continue
+        # A roof that is also the visible top skin would show the lettering on top.
+        if above is None or not above.intersects(safe):
+            thin += 1
+            continue
+        regions.append(safe)
+    if not regions:
+        if thin:
+            raise SafeSkip(too_thin(layers))
+        raise SafeSkip(
+            "no area is solid through the stamp depth and its roof (bottom too small, narrow "
+            "or sparse); try fewer layers or a smaller edge margin, or print it unlabelled"
+        )
+    return Surfaces(footprint, regions, len(islands))

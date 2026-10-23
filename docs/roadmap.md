@@ -1,5 +1,15 @@
 # From lab pilot to a useful shared tool
 
+## Implemented in v0.4
+
+- Official MK3S print presets (`M907` and other Prusa profile commands) stamp; regression
+  fixtures are sliced with the real presets.
+- A stamp on every separate part of a plate; per-stamp remove/rotate/resize; keyboard placement.
+- "Not stamped" dialogs, forgiving lookup with `?` wildcards, one-click record backups.
+- One-folder Windows build, antivirus-tolerant file replacement, network-storage guard, DPI
+  awareness, optional all-users install. Step-by-step Windows qualification in
+  [Windows handoff](windows-handoff.md).
+
 ## Implemented in v0.3
 
 - Find a part by printed ID in settings or the CLI, using the existing CSV history.
@@ -7,8 +17,9 @@
 - Check logged IDs and CSV integrity before changing G-code; serialize the check and commit.
 - Protect hard-linked storage collisions and accept Windows UTF-8 BOM configuration files.
 
-The next priority is qualifying real Windows exports and physical coupons. Add per-object
-marking and arc support after those results establish which cases the shop actually needs.
+The next priority is a native Windows build, then the [pilot checklist](pilot-checklist.md) on
+real MK3S prints. Add arc support and Bambu dialect support only after real shop exports show
+which cases are needed.
 
 ## Pilot
 
@@ -20,8 +31,8 @@ marking and arc support after those results establish which cases the shop actua
 
 ## First public release
 
-- Review the private `seb-krols/PrintMark` repository and inspect native build artifacts.
-  The supplied release workflow creates draft releases, not automatic public launches.
+- Review the private `seb-krols/PrintMark` repository and inspect locally built artifacts.
+  If the repository becomes public, the manual release workflow can stage draft releases.
 - Add verified physical results and a short recording of a real placement/export interaction.
 - Keep release notes explicit about tested slicer/printer combinations and known safe skips.
 - Add signing/notarization when distribution scale warrants it.
@@ -44,7 +55,9 @@ handling; a shared `counter.json` on a network drive is not an adequate substitu
 
 ## Technical follow-ups
 
-- Per-object labels and preview selection, including disconnected islands of one object.
+- Per-object (rather than per-island) labels using PrusaSlicer's `; printing object` and
+  `M486` labels, so a part with several feet gets exactly one stamp.
+- A shared, read-only history view across PCs (merge copied CSVs by prefix).
 - Arc linearization with bounded error and firmware-aware E behavior.
 - Qualified OrcaSlicer dialect support and Bambu transfer/packaging research.
 - Better bead-width compensation and slicer-generated roof bridging.

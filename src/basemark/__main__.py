@@ -21,7 +21,14 @@ def parser():
     p.add_argument("--config", type=Path, default=config_dir() / "config.toml")
     action = p.add_mutually_exclusive_group()
     action.add_argument("--settings", action="store_true", help="open the settings window")
-    action.add_argument("--lookup", metavar="ID", help="find a printed ID in the local CSV log")
+    action.add_argument(
+        "--lookup",
+        metavar="ID",
+        help="find a printed ID in the local CSV log; ? matches one unreadable character",
+    )
+    action.add_argument(
+        "--backup", metavar="FOLDER", type=Path, help="save a ZIP of settings, counter and log"
+    )
     p.add_argument("--json", action="store_true", help="machine-readable output for --lookup")
     action.add_argument(
         "--check", action="store_true", help="check a job without stamping; exit 2 if unsupported"
@@ -64,7 +71,9 @@ def main(argv=None) -> int:
     args = cli.parse_args(argv)
     if args.json and args.lookup is None:
         cli.error("--json requires --lookup ID")
-    if args.gcode and (args.lookup is not None or args.recover_from or args.settings or args.demo):
+    if args.gcode and (
+        args.lookup is not None or args.recover_from or args.settings or args.demo or args.backup
+    ):
         cli.error("this action does not accept a G-code argument")
     keys = (
         "enabled",
@@ -88,15 +97,41 @@ def main(argv=None) -> int:
 
             record_export(args.config, args.gcode, outcome, overrides, dict(os.environ))
 
+    def notify(message: str, *, stamped: bool = False):
+        # Only an operator who is expecting the placement window gets a dialog.
+        # Automatic mode stays silent so unattended exports never block.
+        if not args.gcode or args.dry_run or args.check:
+            return
+        try:
+            settings = load_settings(args.config, overrides=overrides)
+            wanted = settings.mode == "interactive" and settings.notify_skips
+        except Exception:
+            wanted = overrides.get("mode") != "auto"
+        if wanted:
+            from .popup import notify_skip
+
+            notify_skip(message, stamped=stamped)
+
     try:
         if args.lookup is not None:
-            from .audit import format_records, lookup_id
+            from .audit import find_records, format_records
 
             settings = load_settings(args.config, overrides=overrides)
             _, log = settings.paths(args.config.parent)
-            rows = lookup_id(log, args.lookup)
+            rows = find_records(log, args.lookup)
             print(json.dumps(rows, indent=2) if args.json else format_records(rows))
             return 0 if rows else 1
+        if args.backup:
+            from .audit import backup_records
+            from .counter import Counter
+
+            settings = load_settings(args.config)
+            counter_path, log = settings.paths(args.config.parent)
+            # Hold the counter lock so the copy cannot interleave with an export.
+            with Counter(counter_path, settings.counter_next, recover=False):
+                target = backup_records(args.config, counter_path, log, args.backup)
+            print(f"BaseMark: records saved to {target}")
+            return 0
         if args.recover_from:
             from .counter import Counter
 
@@ -119,8 +154,8 @@ def main(argv=None) -> int:
             from .popup import choose_placement
             from .service import demo_data
 
-            footprint, surface, placed, settings = demo_data()
-            choose_placement(footprint, surface, placed, settings, "PETG", "A042", demo=True)
+            footprint, regions, placed, settings = demo_data()
+            choose_placement(footprint, regions, placed, settings, "PETG", "A042", demo=True)
             return 0
         if args.settings or args.gcode is None:
             from .settings_ui import open_settings
@@ -137,9 +172,11 @@ def main(argv=None) -> int:
             dry_run=args.dry_run or args.check,
             preview=args.preview_output,
         )
-        stream = sys.stderr if outcome.status == "stamped-pending-audit" else sys.stdout
+        pending = outcome.status == "stamped-pending-audit"
         report(outcome)
-        print(f"BaseMark: {outcome.message}", file=stream)
+        print(f"BaseMark: {outcome.message}", file=sys.stderr if pending else sys.stdout)
+        if pending:
+            notify(outcome.message, stamped=True)
         return 0
     except KeyboardInterrupt:
         print(
@@ -152,6 +189,7 @@ def main(argv=None) -> int:
 
         report(Outcome("skipped", str(exc)))
         print(f"BaseMark: skipped — {exc}", file=sys.stderr)
+        notify(str(exc))
         if args.check:
             return 2
         return 0 if args.gcode else 1
@@ -160,6 +198,7 @@ def main(argv=None) -> int:
 
         report(Outcome("error", f"{type(exc).__name__}: {exc}"))
         print(f"BaseMark: skipped — unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
+        notify(f"unexpected {type(exc).__name__}: {exc}")
         if args.check:
             return 2
         return 0 if args.gcode else 1
