@@ -3,6 +3,26 @@
 This document distinguishes software checks from tests on physical printers. It is not a
 certificate of print quality or blanket firmware compatibility.
 
+## v0.9.2 (Windows 11, 2026-11-02)
+
+- Depth chosen in the export window, on a real PrusaSlicer 2.7.4 slice with the owner's
+  `0.15mm STRUCTURAL @MK4IS 0.4 + BaseMark` preset: stamping at 1, 2 and 3 layers chosen in
+  the window gives byte-identical G-code to the same depth set as the default. At 3 layers
+  (0.50 mm deep) every stamped layer has walls covering 97.7–98.4% of each letter's edge at
+  the part's own outer-perimeter width and flow, 1.1–1.2% plastic at the letter edges, no fill
+  printed before a wall it touches, no primed move over a letter, no Z move added, and every
+  layer above the stamp byte-identical.
+- New automated tests: a depth chosen in the window is stamped, logged and reported without
+  changing the saved default; a depth with no solid roof layer above is refused and the file
+  left unchanged; the window works the solid area out again at the new depth and refuses an
+  impossible one; text height and depth saved from the Overview.
+- Window screenshots at this PC's display scaling: one part and a two-part plate both show every control,
+  with the Apply button visible.
+- 238 automated tests passed; one Tk window test was skipped because Tk failed to start
+  a new window on this PC. It is a different test each run and the same happens
+  without this change; each skipped test passes when run alone.
+- Not yet tested: a print. 0.9.1's open item still stands.
+
 ## v0.9.1 (Windows 11, 2026-10-31)
 
 - Cause of the 0.9.0 print with filled-in letters, found by reading the stamped G-code of a

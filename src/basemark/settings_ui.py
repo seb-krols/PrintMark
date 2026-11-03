@@ -318,6 +318,28 @@ class SettingsWindow:
         )
         self.next_id = ttk.Label(left, text="", style="Card.Small.TLabel", wraplength=ui.px(270))
         self.next_id.pack(anchor="w", pady=(ui.px(6), 0))
+        # The two settings worth trying out first, here and on the Stamp page.
+        ttk.Separator(left).pack(fill="x", pady=ui.px(12))
+        size_row = ttk.Frame(left, style="Card.TFrame")
+        size_row.pack(fill="x")
+        ttk.Label(size_row, text="Text height", style="Card.TLabel").pack(side="left")
+        self.unit_entry("text_height_mm", "mm")(size_row).pack(side="right")
+        depth_row = ttk.Frame(left, style="Card.TFrame")
+        depth_row.pack(fill="x", pady=(ui.px(8), 0))
+        ttk.Label(depth_row, text="Depth", style="Card.TLabel").pack(side="left")
+        self.overview_depth = ui.Segmented(
+            depth_row,
+            self.values["layers"],
+            [("1", "1"), ("2", "2"), ("3", "3")],
+        )
+        self.overview_depth.pack(side="right")
+        ttk.Label(
+            left,
+            text="Defaults for every export; depth is in layers. The export window can "
+            "change both for one print.",
+            style="Card.Small.TLabel",
+            wraplength=ui.px(270),
+        ).pack(anchor="w", pady=(ui.px(6), 0))
 
         right_frame, right = ui.card(row)
         right_frame.grid(row=0, column=1, sticky="nsew", padx=(ui.px(7), 0))
@@ -562,8 +584,9 @@ class SettingsWindow:
         self.setting_row(
             body,
             "Text height",
-            "Cap height of the letters, 2–12 mm. 4 mm keeps the letters' own shape with a "
-            "0.4 mm nozzle; larger text reads more easily but needs a bigger part.",
+            "Default cap height of the letters, 2–12 mm. 4 mm keeps the letters' own shape "
+            "with a 0.4 mm nozzle; larger text reads more easily but needs a bigger part. "
+            "The export window can change it for one print.",
             self.unit_entry("text_height_mm", "mm"),
         )
         self.setting_row(
@@ -576,7 +599,8 @@ class SettingsWindow:
         self.setting_row(
             body,
             "Depth",
-            "Bottom layers the text is cut into. Needs one more solid layer above it.",
+            "Default number of bottom layers the text is cut into. Needs one more solid "
+            "layer above it. The export window can change it for one print.",
             lambda parent: ui.Segmented(
                 parent,
                 self.values["layers"],

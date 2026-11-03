@@ -24,9 +24,9 @@ installs. An example is [examples/config.toml](../examples/config.toml). Precede
 | `warn_unstamped` | `true` | Overview | Background warning for exports made without BaseMark |
 | `template` | `"{material}"` | Overview, Stamp | Label text. `"{material} {id}"` adds the part number; `{date}` the export date |
 | `every_part` | `true` | Stamp | A label on every part of the plate; `false` = largest part only |
-| `text_height_mm` | `4.0` | Stamp | Capital-letter height, 2–12 mm |
+| `text_height_mm` | `4.0` | Overview, Stamp | Capital-letter height, 2–12 mm; the export window changes it per print |
 | `min_text_height_mm` | `3.0` | Stamp | Automatic placement may shrink the text to this size |
-| `layers` | `2` | Stamp | Recess depth, 1–3 layers (one more solid layer is needed above) |
+| `layers` | `2` | Overview, Stamp | Recess depth, 1–3 layers (one more solid layer is needed above); the export window changes it per print |
 | `margin_mm` | `1.5` | Stamp | Distance from first-layer edges and holes; at least 0.5 mm |
 | `counter_next` | `1` | Advanced | Next part number; can only move forward |
 | `counter_digits` | `3` | Advanced | Minimum digits, zero-padded; never truncates |

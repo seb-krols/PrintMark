@@ -178,3 +178,61 @@ def test_material_only_label_uses_no_id(job_file, tmp_path):
     assert not (tmp_path / "counter.json").exists() and not (tmp_path / "log.csv").exists()
     with pytest.raises(SafeSkip, match="already"):
         process(job_file, tmp_path / "config.toml", {"mode": "auto"}, {})
+
+
+def test_export_window_can_change_the_depth(job_file, tmp_path):
+    from basemark.placement import Selection
+
+    seen = {}
+
+    def deeper(plate, placements, *args):
+        seen["default"] = (plate.layers, plate.depth_mm)
+        three = plate.at_depth(3)
+        seen["three"] = (three.layers, three.depth_mm)
+        return Selection(placements, 3)
+
+    result = process(
+        job_file,
+        tmp_path / "config.toml",
+        {"template": NUMBERED, "counter_prefix": "A"},
+        {},
+        choose=deeper,
+    )
+    assert result.status == "stamped"
+    assert " 3 layers " in result.message
+    assert seen["default"][0] == 2 and seen["three"][0] == 3
+    assert seen["three"][1] > seen["default"][1] > 0  # deeper in mm too
+    assert "layers=3;" in job_file.read_text().splitlines()[0]
+    rows = list(csv.DictReader((tmp_path / "log.csv").open()))
+    assert rows[0]["layers"] == "3"
+    assert not (tmp_path / "config.toml").exists()  # one print only: the default stays
+
+
+def test_a_depth_the_part_cannot_take_is_refused(tmp_path):
+    from basemark.placement import Selection
+
+    job = tmp_path / "job.gcode"
+    job.write_text(coupon(layers=3), encoding="utf-8")  # 3 layers: no roof above a 3-layer cut
+    original = job.read_bytes()
+    with pytest.raises(SafeSkip, match="roof"):
+        process(
+            job,
+            tmp_path / "config.toml",
+            {},
+            {},
+            choose=lambda plate, placements, *args: Selection(placements, 3),
+        )
+    assert job.read_bytes() == original
+
+
+def test_same_depth_selection_and_plain_lists_both_work(job_file, tmp_path):
+    from basemark.placement import Selection
+
+    result = process(
+        job_file,
+        tmp_path / "config.toml",
+        {},
+        {},
+        choose=lambda plate, placements, *args: Selection(placements, 2),
+    )
+    assert " 2 layers " in result.message

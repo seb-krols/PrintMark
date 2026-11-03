@@ -279,3 +279,55 @@ def test_license_card_and_key_entry(root, tmp_path, monkeypatch):
     app.enter_key()
     assert app.license_status.cget("text") == "Licensed to Print Lab (commercial)"
     assert app.license_line.cget("text") == "Licensed to Print Lab (commercial)"
+
+
+def test_export_window_changes_the_depth(root, job_file, tmp_path):
+    from basemark.gcode_parser import parse
+    from basemark.popup import PlacementWindow
+    from basemark.service import auto_labels, plates
+
+    settings = Settings()
+    program = parse(job_file.read_text(), retain_layers=4)
+    plate = plates(program, settings, "job.gcode")
+    placements = auto_labels(plate.parts, "PLA", settings)
+    app = PlacementWindow(root, plate, placements, settings, "PLA", "")
+    root.update()
+    assert app.layers == 2
+    shallow = app.depth_note.cget("text")
+    app.set_depth("3")
+    root.update()
+    assert app.layers == 3 and app.plate.layers == 3
+    assert app.depth_note.cget("text") != shallow
+    assert all(p.fits(part.surface) for p, part in zip(app.placements, app.parts, strict=True))
+    app.accept()
+    assert app.result is not None
+
+
+def test_export_window_refuses_a_depth_without_a_roof(root, tmp_path):
+    from conftest import coupon
+
+    from basemark.gcode_parser import parse
+    from basemark.popup import PlacementWindow
+    from basemark.service import auto_labels, plates
+
+    settings = Settings()
+    program = parse(coupon(layers=3), retain_layers=4)
+    plate = plates(program, settings, "job.gcode")
+    app = PlacementWindow(root, plate, auto_labels(plate.parts, "PLA", settings), settings, "", "")
+    root.update()
+    app.set_depth("3")
+    assert app.layers == 2  # stays where it was
+    assert "not possible" in app.depth_note.cget("text")
+
+
+def test_overview_sets_the_default_size_and_depth(root, tmp_path):
+    from basemark.settings_ui import SettingsWindow
+
+    path = tmp_path / "config.toml"
+    app = SettingsWindow(root, path)
+    root.update()
+    app.values["text_height_mm"].set("5")
+    app.overview_depth.select("3")
+    assert app.save()
+    saved = load_settings(path)
+    assert (saved.text_height_mm, saved.layers) == (5.0, 3)

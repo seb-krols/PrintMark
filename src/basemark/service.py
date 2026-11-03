@@ -3,7 +3,8 @@ from __future__ import annotations
 import socket
 import stat
 import uuid
-from dataclasses import dataclass, replace
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from .errors import SafeSkip
 from .footprint import Part, plate_parts
 from .gcode_parser import parse
 from .gcode_writer import rewrite
-from .placement import Placement, auto_place
+from .placement import Placement, Selection, auto_place
 from .preview import svg_preview
 
 
@@ -37,6 +38,11 @@ class Plate:
     footprint: object
     parts: list[Part]
     job_name: str = ""
+    layers: int = 0  # stamp depth these parts' solid areas were worked out for
+    depth_mm: float = 0.0  # how deep that is: the top of the last stamped layer
+    # The same plate for another depth (raises SafeSkip where that depth cannot work);
+    # None where the depth cannot change, as in the demo.
+    at_depth: Callable[[int], Plate] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -67,11 +73,39 @@ class Stamps:
     def summary(self, label: str, settings: Settings, moves: int) -> str:
         sizes = sorted({p.height for p in self.placements})
         size = f"{sizes[0]:g} mm" if len(sizes) == 1 else f"{sizes[0]:g}–{sizes[-1]:g} mm"
-        return f"Stamped {label} · {self.count}{settings.layers} layers · {size} · {moves} moves."
+        depth = f"{settings.layers} layer{'s' if settings.layers != 1 else ''}"
+        return f"Stamped {label} · {self.count}{depth} · {size} · {moves} moves."
 
     def svg(self, plate: Plate) -> str:
         surface = union_all([part.surface for part in plate.parts])
         return svg_preview(plate.footprint, surface, self.placements)
+
+
+MAX_LAYERS = 3  # deepest stamp the export window offers (Settings.validate's limit)
+
+
+def stamp_depth(program, layers: int) -> float:
+    """Top of the last stamped layer above the bed: how deep the letters go."""
+    return max((m.end[2] for m in program.moves if m.part and m.layer == layers - 1), default=0.0)
+
+
+def plates(program, settings: Settings, name: str) -> Plate:
+    """The plate at the configured depth, able to work itself out at the other depths."""
+    cache: dict[int, Plate] = {}
+
+    def at_depth(layers: int) -> Plate:
+        if layers not in cache:
+            if not 1 <= layers <= MAX_LAYERS:
+                raise SafeSkip(f"depth must be 1 to {MAX_LAYERS} layers")
+            footprint, parts = plate_parts(
+                program, layers, settings.margin_mm, every_part=settings.every_part
+            )
+            cache[layers] = Plate(
+                footprint, parts, name, layers, stamp_depth(program, layers), at_depth
+            )
+        return cache[layers]
+
+    return at_depth(settings.layers)
 
 
 def read_gcode(path: Path) -> tuple[bytes, str]:
@@ -126,12 +160,12 @@ def stamp_export(path, config, overrides, env, *, dry_run, preview, choose) -> O
     if not dry_run and not licensing.status(config.parent).allowed:
         raise SafeSkip(licensing.limit_reason())
     job = job_from(env, text, settings, str(path))
-    program = parse(text, job.width, retain_layers=settings.layers + 1)
-    footprint, parts = plate_parts(
-        program, settings.layers, settings.margin_mm, every_part=settings.every_part
-    )
+    # The export window can change the depth, so keep every layer it may stamp.
+    asks = settings.mode == "interactive" and not dry_run
+    retain = max(settings.layers, MAX_LAYERS if asks else 0) + 1
+    program = parse(text, job.width, retain_layers=retain)
+    plate = plates(program, settings, Path(job.output_name or path).name)
     validate_paths(config, settings, path, preview)
-    plate = Plate(footprint, parts, Path(job.output_name or path).name)
     if not settings.numbered:
         return stamp_material_only(
             path, original, job, program, plate, settings, dry_run, preview, choose
@@ -150,9 +184,10 @@ def stamp_export(path, config, overrides, env, *, dry_run, preview, choose) -> O
             prefix=settings.counter_prefix,
             date=now.date().isoformat(),
         )
-        stamps = place_labels(plate, label, settings, job.material, part_id, dry_run, choose)
-        if stamps is None:
+        chosen = place_labels(plate, label, settings, job.material, part_id, dry_run, choose)
+        if chosen is None:
             return user_skip()
+        stamps, settings = chosen
         output = rewrite(program, stamps.geometry, settings.layers, part_id)
         with counter.guard_id(log_path, part_id):
             if preview:
@@ -235,8 +270,13 @@ def auto_labels(parts: list[Part], label: str, settings: Settings) -> list[Place
     return result
 
 
-def place_labels(plate, label, settings, material, part_id, dry_run, choose) -> Stamps | None:
-    """A label on every part it fits; the operator may adjust them. None = skipped."""
+def place_labels(
+    plate, label, settings, material, part_id, dry_run, choose
+) -> tuple[Stamps, Settings] | None:
+    """A label on every part it fits; the operator may adjust them. None = skipped.
+
+    Also returns the settings to stamp with: the operator may pick another depth.
+    """
     placements = auto_labels(plate.parts, label, settings)
     if not any(placements):
         where = "the part" if len(plate.parts) == 1 else "any part"
@@ -249,6 +289,13 @@ def place_labels(plate, label, settings, material, part_id, dry_run, choose) -> 
         placements = choose(plate, placements, settings, material, part_id)
         if placements is None:
             return None
+        if isinstance(placements, Selection):
+            if placements.layers != settings.layers:
+                if plate.at_depth is None:
+                    raise SafeSkip("the stamp depth cannot change for this export")
+                plate = plate.at_depth(placements.layers)
+                settings = replace(settings, layers=placements.layers).validate()
+            placements = placements.placements
     chosen = []
     for part, placed in zip(plate.parts, placements, strict=True):
         if placed is None:
@@ -258,7 +305,7 @@ def place_labels(plate, label, settings, material, part_id, dry_run, choose) -> 
         chosen.append(placed)
     if not chosen:
         return None  # the operator switched every part off
-    return Stamps(chosen, len(plate.parts))
+    return Stamps(chosen, len(plate.parts)), settings
 
 
 def user_skip() -> Outcome:
@@ -277,9 +324,10 @@ def stamp_material_only(
         prefix=settings.counter_prefix,
         date=datetime.now(UTC).date().isoformat(),
     ).strip()
-    stamps = place_labels(plate, label, settings, job.material, "", dry_run, choose)
-    if stamps is None:
+    chosen = place_labels(plate, label, settings, job.material, "", dry_run, choose)
+    if chosen is None:
         return user_skip()
+    stamps, settings = chosen
     output = rewrite(program, stamps.geometry, settings.layers, label)
     if preview:
         atomic_write(preview, stamps.svg(plate).encode("utf-8"))
@@ -315,5 +363,11 @@ def demo_data(material: str = "PETG"):
         Part("bracket.stl", bracket, bracket.buffer(-settings.margin_mm)),
         Part("tag.stl", tag, tag.buffer(-settings.margin_mm)),
     ]
-    plate = Plate(union_all([bracket, tag]), parts, "bracket_and_tag_0.2mm_PETG_MK4IS.gcode")
+    plate = Plate(
+        union_all([bracket, tag]),
+        parts,
+        "bracket_and_tag_0.2mm_PETG_MK4IS.gcode",
+        settings.layers,
+        0.4,
+    )
     return plate, auto_labels(parts, material, settings), settings

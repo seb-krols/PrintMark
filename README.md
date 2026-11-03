@@ -92,6 +92,7 @@ read it on the part.
 | Accept all labels | **Enter** or the green button |
 | Move a label | Drag it |
 | Make it bigger or smaller | **+** / **−** (4 mm by default, down to 2 mm by hand) |
+| Cut it deeper or shallower | **1**, **2** or **3** layers (every part on the plate) |
 | Turn it 90° | **R** |
 | Let BaseMark choose again | **A** (Auto place) |
 | Pick another part | Click it, or **Tab** |
@@ -101,6 +102,11 @@ read it on the part.
 
 A label must fit entirely inside the part's solid area (it turns red if not). Prefer no
 questions? Choose **Place automatically** on the Overview.
+
+Size and depth chosen here apply to this print only. To change the defaults, set **Text
+height** and **Depth** on BaseMark's Overview (or its Stamp page) and click **Save changes**.
+To find the best settings, print the same part a few times with different sizes and depths
+and compare the undersides; the window shows the depth in mm.
 
 ### Plates with several parts
 

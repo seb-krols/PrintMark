@@ -11,8 +11,14 @@
 - v0.7: a label on every part of a plate; a background warning for exports made without
   BaseMark; README for shop staff.
 
-Next: physical test prints at 3 mm and 2.5 mm (PLA, PETG) to confirm the defaults, then arc
-fitting and binary G-code support, so stock Prusa presets work without `+ BaseMark` copies.
+- v0.8: PolyForm Noncommercial license with 100 free stamps a month and signed keys.
+- v0.9: letters as walled cutouts the nozzle goes around; Send to printer (OctoPrint,
+  PrusaLink) stamped like an export; an idle background check; 4 mm default text.
+- v0.9.2: text height and depth on the Overview; depth chosen per print in the export window.
+
+Next: test prints on the shop's MK4IS and MK3S (PLA, PETG) at 1–3 layers and 3–6 mm to pick
+the defaults, then arc fitting and binary G-code support, so stock Prusa presets work without
+`+ BaseMark` copies.
 
 ## Pilot
 

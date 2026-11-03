@@ -11,7 +11,7 @@ from shapely.ops import polylabel
 from . import ui_common as ui
 from .errors import SafeSkip
 from .footprint import polygons
-from .placement import Placement, auto_place
+from .placement import Placement, Selection, auto_place
 
 try:  # Tk's canvas cannot anti-alias; Pillow renders smooth outlines and lettering.
     from PIL import Image, ImageDraw, ImageTk
@@ -45,6 +45,7 @@ class PlacementWindow:
         self.drag_anchor = None
         self.demo = demo
         self.label_cache = {}
+        self.depth = tk.StringVar(value=str(plate.layers or settings.layers))
         root.title("BaseMark · Stamp this export" + (" (demo)" if demo else ""))
         ui.style(root)
         root.minsize(ui.px(760), ui.px(540))
@@ -69,7 +70,7 @@ class PlacementWindow:
         footer = ttk.Frame(root, padding=(px(24), px(12), px(24), px(16)))
         footer.pack(side="bottom", fill="x")
         tk.Frame(root, background=ui.LINE, height=1).pack(side="bottom", fill="x")
-        hints = "Enter apply  ·  Esc skip  ·  R rotate  ·  + / − size"
+        hints = "Enter apply  ·  Esc skip  ·  R rotate  ·  + / − size  ·  1–3 depth"
         if self.multi:
             hints += "  ·  Tab next part  ·  Z zoom"
         ttk.Label(footer, text=hints, style="Small.TLabel").pack(side="left")
@@ -153,24 +154,47 @@ class PlacementWindow:
         self.larger = ttk.Button(sizing, text="+", width=3, command=lambda: self.resize(0.5))
         self.larger.pack(side="right")
 
-        self.rotate_button = ttk.Button(side, text="↻  Rotate 90°", command=self.rotate)
-        self.rotate_button.pack(fill="x")
-        self.auto_button = ttk.Button(side, text="Auto place", command=self.auto)
-        self.auto_button.pack(fill="x", pady=(px(8), 0))
+        # Side by side, so the depth choice fits under them on a plate of several parts.
+        actions = ttk.Frame(side, style="Card.TFrame")
+        actions.pack(fill="x")
+        actions.columnconfigure((0, 1), weight=1, uniform="actions")
+        self.rotate_button = ttk.Button(actions, text="↻  Rotate", command=self.rotate)
+        self.rotate_button.grid(row=0, column=0, sticky="ew", padx=(0, px(4)))
+        self.auto_button = ttk.Button(actions, text="Auto place", command=self.auto)
+        self.auto_button.grid(row=0, column=1, sticky="ew", padx=(px(4), 0))
         if self.multi:
             self.zoom_button = ttk.Button(side, text="", command=self.toggle_zoom)
             self.zoom_button.pack(fill="x", pady=(px(8), 0))
 
         ttk.Separator(side).pack(fill="x", pady=px(14))
-        for label, value in [
-            ("Depth", f"{settings.layers} layer{'s' if settings.layers != 1 else ''}"),
-            ("Edge margin", f"{settings.margin_mm:g} mm"),
-        ]:
+        ttk.Label(
+            side,
+            text="DEPTH" + (" · EVERY PART" if self.multi else ""),
+            style="Card.Eyebrow.TLabel",
+        ).pack(anchor="w")
+        ui.Segmented(
+            side,
+            self.depth,
+            [("1", "1 layer"), ("2", "2 layers"), ("3", "3 layers")],
+            command=self.change_depth,
+        ).pack(anchor="w", pady=(px(6), px(4)))
+        self.depth_note = tk.Label(
+            side,
+            text="",
+            font=(ui.FONT, 9),
+            background=ui.PANEL,
+            wraplength=px(230),
+            justify="left",
+            anchor="w",
+        )
+        self.depth_note.pack(fill="x", pady=(0, px(8)))
+        if not self.multi:  # the plate controls need the room; the canvas says "underside"
             row = ttk.Frame(side, style="Card.TFrame")
             row.pack(fill="x", pady=px(2))
-            ttk.Label(row, text=label, style="Card.Muted.TLabel").pack(side="left")
-            ttk.Label(row, text=value, style="Value.TLabel").pack(side="right")
-        if not self.multi:  # the plate controls need the room; the canvas says "underside"
+            ttk.Label(row, text="Edge margin", style="Card.Muted.TLabel").pack(side="left")
+            ttk.Label(row, text=f"{settings.margin_mm:g} mm", style="Value.TLabel").pack(
+                side="right"
+            )
             ttk.Label(
                 side,
                 text="Viewed from underneath, as you will read it on the part. The toolpath "
@@ -193,6 +217,8 @@ class PlacementWindow:
         for key in ("<Key-minus>", "<KP_Subtract>"):
             root.bind(key, lambda _: self.resize(-0.5))
         root.bind("<Key-r>", lambda _: self.rotate())
+        for layers in ("1", "2", "3"):
+            root.bind(f"<Key-{layers}>", lambda _, n=layers: self.set_depth(n))
         root.bind("<Key-a>", lambda _: self.auto())
         if self.multi:
             root.bind("<Tab>", lambda _: self.step(1) or "break")
@@ -200,6 +226,7 @@ class PlacementWindow:
             root.bind("<Key-z>", lambda _: self.toggle_zoom())
         root.protocol("WM_DELETE_WINDOW", self.skip)
         ui.center(root, 1040, 720)
+        self.show_depth()
         self.refresh_side()
         self.keep_visible = ui.keep_visible(root)
 
@@ -249,6 +276,57 @@ class PlacementWindow:
             region = max(polygons(area), key=lambda p: p.area)
             centre = polylabel(region, tolerance=0.3)
             return Placement(self.text, HAND_MINIMUM, centre.x, centre.y)
+
+    # ---------- depth (the whole export) ----------
+
+    @property
+    def layers(self) -> int:
+        return int(self.depth.get())
+
+    def set_depth(self, layers: str):
+        if layers != self.depth.get():
+            self.depth.set(layers)
+            self.change_depth()
+
+    def change_depth(self):
+        """Work the solid areas out again for the new depth; labels that no longer fit move."""
+        layers = self.layers
+        if self.plate.at_depth is not None and layers != self.plate.layers:
+            try:
+                plate = self.plate.at_depth(layers)
+            except SafeSkip as exc:
+                self.depth.set(str(self.plate.layers))
+                self.show_depth(f"{layers} layers: not possible here ({exc}).")
+                return
+            self.plate, self.footprint, self.parts = plate, plate.footprint, plate.parts
+            for index, placed in enumerate(self.placements):
+                if placed is not None and not placed.fits(self.parts[index].surface):
+                    self.placements[index] = self.moved(index, placed)
+        self.show_depth()
+        self.draw()
+
+    def moved(self, index, placed) -> Placement:
+        """The label placed again on a part whose solid area shrank; as it was if no room."""
+        try:
+            return auto_place(
+                self.text,
+                self.parts[index].surface,
+                placed.height,
+                min(placed.height, self.settings.min_text_height_mm),
+            )
+        except SafeSkip:
+            return placed
+
+    def show_depth(self, problem=""):
+        if problem:
+            self.depth_note.configure(text=problem, foreground=ui.DANGER)
+            return
+        layers, depth = self.layers, self.plate.depth_mm
+        text = f"Letters {depth:.2f} mm deep" if depth and layers == self.plate.layers else ""
+        if not text:
+            text = f"Letters {layers} layer{'s' if layers != 1 else ''} deep"
+        text += ". Needs one more solid layer above."
+        self.depth_note.configure(text=text, foreground=ui.MUTED)
 
     def toggle_zoom(self):
         self.zoomed = not self.zoomed
@@ -402,7 +480,14 @@ class PlacementWindow:
         c.delete("all")
         w, h = max(c.winfo_width(), 2), max(c.winfo_height(), 2)
         if Image is not None:
-            key = (w, h, self.index, self.zoomed, tuple(p is None for p in self.placements))
+            key = (
+                w,
+                h,
+                self.index,
+                self.zoomed,
+                self.plate.layers,
+                tuple(p is None for p in self.placements),
+            )
             if self.scene_key != key:
                 self.scene, self.scene_key = self.paint_scene(w, h), key
             c.create_image(0, 0, image=self.scene, anchor="nw")
@@ -569,7 +654,7 @@ class PlacementWindow:
 
 
 def choose_placement(plate, placements, settings, material, part_id, *, demo=False):
-    """The operator's labels (None for a part left out), or None to skip the export."""
+    """The operator's labels (None for a part left out) and depth, or None to skip."""
     ui.enable_dpi_awareness()
     try:
         root = tk.Tk()
@@ -579,7 +664,9 @@ def choose_placement(plate, placements, settings, material, part_id, *, demo=Fal
     try:
         window = PlacementWindow(root, plate, placements, settings, material, part_id, demo=demo)
         root.mainloop()
-        return window.result
+        if window.result is None:
+            return None
+        return Selection(window.result, window.layers)
     finally:
         try:
             root.destroy()

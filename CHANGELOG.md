@@ -1,5 +1,19 @@
 # Changes
 
+## 0.9.2 — try sizes and depths per print
+
+- **Depth in the export window.** Choose 1, 2 or 3 layers (or press **1**–**3**) for this
+  print. It applies to every part on the plate, and the window shows how deep that is in mm
+  (0.35 mm for 2 layers at 0.2 + 0.15 mm). BaseMark works out the solid area again for the
+  new depth and moves a label that no longer fits. A depth the part can't take, because it
+  has no solid layer left above it, is refused with the reason. The default stays as it is.
+- **Text height and depth on the Overview.** Both defaults can now be set from the front page
+  of the BaseMark app as well as from the Stamp page. The export window still changes the
+  size for one print with **+** / **−**.
+- The export window puts *Rotate* and *Auto place* side by side, so the depth choice fits
+  on a plate of several parts.
+- The notice says "1 layer", not "1 layers".
+
 ## 0.9.1 — letters that stay empty
 
 - **The letters are now really empty.** A test print of 0.9.0 showed the walls, but the

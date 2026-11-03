@@ -30,6 +30,14 @@ class Placement:
         return surface.covers(self.geometry.envelope)
 
 
+@dataclass(frozen=True)
+class Selection:
+    """What the operator chose in the export window: the labels and the stamp depth."""
+
+    placements: list[Placement | None]
+    layers: int
+
+
 def auto_place(text: str, surface, height: float, minimum: float) -> Placement:
     regions = sorted(polygons(surface), key=lambda p: p.area, reverse=True)[:8]
     candidates = []
