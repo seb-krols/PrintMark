@@ -25,7 +25,7 @@ def test_official_mk3s_quality_preset_is_stamped(material, tmp_path):
     result = process(target, tmp_path / "config.toml", {"mode": "auto", "counter_prefix": "A"}, {})
     assert result.status == "stamped"
     assert result.part_id == "A001"
-    assert f">{material.upper()}<" in result.message
+    assert f"({material.upper()})" in result.message
     stamped = target.read_text()
     # Roof and every later layer stay byte-identical; so does the start G-code.
     assert stamped.split(";LAYER_CHANGE")[3:] == source.decode().split(";LAYER_CHANGE")[3:]

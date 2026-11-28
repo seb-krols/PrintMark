@@ -1,5 +1,31 @@
 # Changes
 
+## 0.10.0a1 — Orca 3D preview (2026-11-28)
+
+- Atomic local recovery snapshots keep valid placements, including work not yet exported.
+  Recover the latest draft in the editor or with `printmark-3d --recover`. Each session/model
+  has its own snapshot; previous drafts remain until manually removed.
+- Portable packaging now includes the 3D editor with a real frozen Boolean/export smoke test.
+- This preview branches from 0.4; it does not include the separate 0.9.x legacy release work.
+- Initial **PrintMark 3D** companion: `printmark-3d`, local offline browser editor, planar
+  face selection, material/custom text, depth/height/rotation/offsets, raised/recessed marks.
+  Double-precision Boolean containment and solid preview; native Orca 3MF volume export.
+- Orca project copies preserve existing mesh entry contents, settings and painting; generated
+  stamp volumes are replaced rather than duplicated. Source projects are never overwritten.
+- Real OrcaSlicer 2.5.0 import/re-save/slice contract test checks regenerated side-wall
+  perimeters against an unmarked control. Physical qualification and standalone 3D installers
+  remain pending; retain the PrintMark master because Orca drops the extra editing manifest.
+- Default stamps contain only the material in parentheses, such as `(PLA)`. Numbering stays
+  available through `{id}` in Settings; saved templates and export records are preserved.
+- Interactive placement treats minimum text height and edge margin as recommendations.
+  Managers can apply smaller/closer stamps with visible warnings. Auto mode retains its limits.
+- Small and thin understood jobs open the editor even without an automatic placement.
+  Add stamp restores removed stamps. Missing solid coverage/roof and overlaps still block Apply.
+- Fix C1: constrain stamp regions to the filled continuation outline above the roof,
+  preventing placement on thin flanges outside a continuing boss.
+- Document the OrcaSlicer-first 3D direction, API limitations and distribution considerations.
+  The original G-code post-processor remains Prusa-specific.
+
 ## 0.4.0 — ready for the shop pilot
 
 **Fixes**

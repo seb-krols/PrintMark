@@ -14,6 +14,9 @@ import zipfile
 from pathlib import Path
 
 from basemark import __version__
+from basemark.editor3d import demo_project
+from basemark.model3d import Stamp
+from basemark.project3mf import Project
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -28,9 +31,36 @@ def main(platform: str):
     if not (app / "_internal").is_dir():
         raise RuntimeError("Build with: pyinstaller --noconfirm --clean packaging/basemark.spec")
     subprocess.run([str(binary), "--version"], check=True, timeout=30)
+    editor = app / ("printmark-3d.exe" if os.name == "nt" else "printmark-3d")
+    subprocess.run([str(editor), "--version"], check=True, timeout=30)
     with tempfile.TemporaryDirectory(prefix="basemark-smoke-") as folder:
         temp = Path(folder) / "Lab files – test"
         temp.mkdir()
+        obj = demo_project().objects[0]
+        placement = temp / "placement.json"
+        placement.write_text(
+            json.dumps(
+                {
+                    "object_id": obj.id,
+                    "stamp": Stamp(obj.mesh.fingerprint, 4, (40, 10, 15)).to_json(),
+                }
+            )
+        )
+        marked = temp / "marked.3mf"
+        subprocess.run(
+            [
+                str(editor),
+                "--demo",
+                "--placement",
+                str(placement),
+                "--output",
+                str(marked),
+            ],
+            check=True,
+            timeout=60,
+        )
+        if not Project.load(marked.read_bytes(), marked.name).manifest["marks"]:
+            raise RuntimeError("Frozen 3D editor did not export an editable stamp")
         source = ROOT / "tests/fixtures/prusaslicer-2.8.1-petg-relative.gcode"
         target = temp / "coupon.gcode"
         shutil.copyfile(source, target)
@@ -93,7 +123,15 @@ def main(platform: str):
             bundle.writestr(info, path.read_bytes())
         for path in files:
             bundle.write(path, path.relative_to(ROOT).as_posix())
-        for package in ("shapely", "numpy", "fonttools", "tomli-w", "filelock", "pyinstaller"):
+        for package in (
+            "shapely",
+            "numpy",
+            "fonttools",
+            "tomli-w",
+            "filelock",
+            "pyinstaller",
+            "manifold3d",
+        ):
             dist = importlib.metadata.distribution(package)
             for entry in dist.files or []:
                 if any(word in entry.name.lower() for word in ("license", "copying", "notice")):

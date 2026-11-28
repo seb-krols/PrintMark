@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from shapely import buffer, union_all
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Polygon
 
 from .errors import SafeSkip
 from .gcode_parser import SOLID_TYPES, Program
@@ -51,22 +51,39 @@ class Surfaces:
     footprint: object  # deposited first layer, every part
     regions: list  # safe label region per part, largest part first
     parts: int  # separate first-layer islands on the plate
+    problem: str = ""
 
 
 def placement_surfaces(
-    program: Program, layers: int, margin: float, *, all_parts: bool = True
+    program: Program,
+    layers: int,
+    margin: float,
+    *,
+    all_parts: bool = True,
+    allow_empty: bool = False,
 ) -> Surfaces:
-    if program.layers < layers + 2:
-        raise SafeSkip(too_thin(layers))
     footprint = layer_footprint(program, 0)
     islands = sorted(polygons(footprint), key=lambda p: p.area, reverse=True)
     if not islands:
         raise SafeSkip("no first-layer island")
+
+    def unavailable(message):
+        if allow_empty:
+            return Surfaces(footprint, [], len(islands), message)
+        raise SafeSkip(message)
+
+    if program.layers < layers + 2:
+        return unavailable(too_thin(layers))
     # Require deposited solid material through the recess AND the roof. This also
     # avoids putting a two-layer stamp through a thin tab or into sparse infill.
-    solid = [layer_footprint(program, layer, solid_only=True) for layer in range(layers + 1)]
     try:
-        above = layer_footprint(program, layers + 1)
+        solid = [layer_footprint(program, layer, solid_only=True) for layer in range(layers + 1)]
+    except SafeSkip as exc:
+        return unavailable(str(exc))
+    try:
+        above = union_all(
+            [Polygon(p.exterior) for p in polygons(layer_footprint(program, layers + 1))]
+        )
     except SafeSkip:
         above = None
     regions, thin = [], 0
@@ -74,17 +91,21 @@ def placement_surfaces(
         safe = island.buffer(-margin)
         for layer in solid:
             safe = safe.intersection(layer)
-        if safe.is_empty or safe.area < 4:
+        if safe.is_empty or safe.area < (1e-8 if allow_empty else 4):
             continue
         # A roof that is also the visible top skin would show the lettering on top.
-        if above is None or not above.intersects(safe):
+        if above is None:
+            thin += 1
+            continue
+        safe = safe.intersection(above)
+        if safe.is_empty or safe.area < (1e-8 if allow_empty else 4):
             thin += 1
             continue
         regions.append(safe)
     if not regions:
         if thin:
-            raise SafeSkip(too_thin(layers))
-        raise SafeSkip(
+            return unavailable(too_thin(layers))
+        return unavailable(
             "no area is solid through the stamp depth and its roof (bottom too small, narrow "
             "or sparse); try fewer layers or a smaller edge margin, or print it unlabelled"
         )

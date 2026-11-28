@@ -50,17 +50,29 @@ def test_slicer_quoted_filament_notes():
         {"material_map": []},
         {"template": "{material.__class__} {id}"},
         {"template": "{material} {id!r}"},
-        {"template": "{material}"},
         {"template": "{material} {id:2}"},
         {"enabled": "false"},
         {"template": "{"},
         {"template": "{{material}} {id}"},
-        {"template": "{material} {{id}}"},
     ],
 )
 def test_invalid_config_rejected(data):
     with pytest.raises(SafeSkip):
         replace(Settings(), **data).validate()
+
+
+def test_material_only_default_and_optional_numbering_survive_save(tmp_path):
+    assert Settings().validate().template.format(material="PLA") == "(PLA)"
+    path = tmp_path / "config.toml"
+    for template in ("({material})", "({material}) {id}", ">{material}< {id}"):
+        save_settings(path, Settings(template=template))
+        assert load_settings(path).template == template
+
+
+def test_interactive_height_can_be_below_recommendation():
+    Settings(text_height_mm=2, min_text_height_mm=4, margin_mm=0).validate()
+    with pytest.raises(SafeSkip, match="minimum text"):
+        Settings(mode="auto", text_height_mm=2, min_text_height_mm=4).validate()
 
 
 def test_unknown_keys_not_silently_ignored(tmp_path):

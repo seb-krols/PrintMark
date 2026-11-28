@@ -68,14 +68,15 @@ class SettingsWindow:
         ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 15))
         self.field(general, 1, "mode", "Placement mode", choices=["interactive", "auto"])
         self.field(general, 2, "text_height_mm", "Text height (mm)")
-        self.field(general, 3, "min_text_height_mm", "Smallest text (mm)")
+        self.field(general, 3, "min_text_height_mm", "Recommended minimum text (mm)")
         self.field(general, 4, "layers", "Depth (layers)", choices=["1", "2", "3"])
-        self.field(general, 5, "margin_mm", "Edge margin (mm)")
+        self.field(general, 5, "margin_mm", "Recommended edge margin (mm)")
         self.field(general, 6, "template", "Label template")
         ttk.Label(
             general,
             text="Available: {material}, {id}, {date}, {prefix}\n"
-            "Keep {material} and {id}. The ID already includes your computer prefix.",
+            "Default: ({material}). Add {id} to print numbering (including the prefix).\n"
+            "Height and margin recommendations warn in interactive mode; auto mode follows them.",
             foreground=MUTED,
             wraplength=560,
         ).grid(row=7, column=0, columnspan=2, sticky="w", pady=(14, 8))

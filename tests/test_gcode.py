@@ -210,3 +210,40 @@ def test_thin_part_roof_must_not_be_the_top_surface():
     with pytest.raises(SafeSkip, match="too thin"):
         placement_surfaces(parse(coupon(layers=3)), 2, 2)
     assert placement_surfaces(parse(coupon(layers=3)), 1, 2).regions
+
+
+def test_flange_stamp_is_confined_to_continuing_boss():
+    base = coupon(width=80, depth=35, layers=4).split(";LAYER_CHANGE")
+    boss = coupon(width=12, depth=12, layers=4).split(";LAYER_CHANGE")
+    program = parse(";LAYER_CHANGE".join(base[:4] + [boss[4]]))
+    above = layer_footprint(program, 3)
+    for interactive in (False, True):
+        surfaces = placement_surfaces(program, 2, 0, allow_empty=interactive)
+        assert surfaces.regions
+        assert all(above.covers(region) for region in surfaces.regions)
+        assert max(region.bounds[2] for region in surfaces.regions) < 23
+
+
+def test_continuation_uses_outline_not_sparse_infill_stripes():
+    base = coupon(layers=4).split(";LAYER_CHANGE")
+    sparse = "\n" + "\n".join(
+        [
+            ";Z:0.8",
+            ";TYPE:Perimeter",
+            "G1 X10 Y10 Z0.8",
+            "G1 X90 Y10 E1",
+            "G1 X90 Y45 E1",
+            "G1 X10 Y45 E1",
+            "G1 X10 Y10 E1",
+            ";TYPE:Internal infill",
+            "G1 X10 Y20",
+            "G1 X90 Y20 E1",
+            "M84",
+            "",
+        ]
+    )
+    program = parse(";LAYER_CHANGE".join(base[:4] + [sparse]))
+    surfaces = placement_surfaces(program, 2, 2)
+    placed = auto_place("(PLA)", surfaces.regions[0], 6, 4)
+    assert placed.fits(surfaces.regions[0])
+    assert not placed.fits(layer_footprint(program, 3))

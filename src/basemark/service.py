@@ -22,7 +22,7 @@ from .errors import SafeSkip
 from .footprint import placement_surfaces
 from .gcode_parser import parse
 from .gcode_writer import rewrite
-from .placement import auto_place_all, placement_problem
+from .placement import auto_place_all, interactive_placements, placement_problem
 from .preview import svg_preview
 
 
@@ -78,8 +78,13 @@ def process(
         retain_layers=settings.layers + 2,
         allowed=frozenset(settings.allowed_commands),
     )
+    interactive = settings.mode == "interactive" and not dry_run
     surfaces = placement_surfaces(
-        program, settings.layers, settings.margin_mm, all_parts=settings.stamp_all_parts
+        program,
+        settings.layers,
+        0 if interactive else settings.margin_mm,
+        all_parts=settings.stamp_all_parts,
+        allow_empty=interactive,
     )
     footprint, surface = surfaces.footprint, union_all(surfaces.regions)
     counter_path, log_path = settings.paths(config.parent)
@@ -96,10 +101,13 @@ def process(
             prefix=settings.counter_prefix,
             date=now.date().isoformat(),
         )
-        placed = auto_place_all(
-            label, surfaces.regions, settings.text_height_mm, settings.min_text_height_mm
-        )
-        if settings.mode == "interactive" and not dry_run:
+        if interactive:
+            placed = interactive_placements(label, footprint, surfaces.regions, settings)
+        else:
+            placed = auto_place_all(
+                label, surfaces.regions, settings.text_height_mm, settings.min_text_height_mm
+            )
+        if interactive:
             if choose is None:
                 from .popup import choose_placement
 
@@ -192,7 +200,5 @@ def demo_data():
     footprint = union_all([bracket, tab])
     regions = [bracket.buffer(-2), tab.buffer(-2)]
     settings = Settings(counter_prefix="A")
-    placed = auto_place_all(
-        ">PETG< A042", regions, settings.text_height_mm, settings.min_text_height_mm
-    )
+    placed = auto_place_all("(PETG)", regions, settings.text_height_mm, settings.min_text_height_mm)
     return footprint, regions, placed, settings

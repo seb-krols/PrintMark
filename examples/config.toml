@@ -2,11 +2,11 @@
 # Linux/macOS: ~/.config/basemark/config.toml. The settings window writes this file.
 enabled = true
 mode = "interactive"          # "interactive" shows the placement window; "auto" never asks
-template = ">{material}< {id}" # must contain {material} and {id}; {date}, {prefix} optional
-text_height_mm = 6.0          # cap height, 4-12 mm
-min_text_height_mm = 4.0      # automatic placement may shrink to this size
+template = "({material})"     # add {id} for numbering; {date}, {prefix} also optional
+text_height_mm = 6.0          # cap height, 0.1-12 mm (small text may not be readable)
+min_text_height_mm = 4.0      # recommendation in interactive mode; limit in auto mode
 layers = 2                    # recess depth, 1-3 layers (needs a solid roof layer above)
-margin_mm = 2.0               # keep-out from part edges and holes
+margin_mm = 2.0               # suggested edge/hole margin; warning managers can accept
 stamp_all_parts = true        # one stamp on every separate part, same ID; false = largest only
 notify_skips = true           # interactive mode: explain in a pop-up when a job is not stamped
 counter_prefix = "A"          # unique per slicing PC: A, B, C...

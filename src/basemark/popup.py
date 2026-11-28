@@ -1,14 +1,21 @@
 from __future__ import annotations
 
-import sys
 import tkinter as tk
 from dataclasses import replace
+from datetime import UTC, datetime
 from tkinter import ttk
 
 from shapely import union_all
 
+from .errors import SafeSkip
 from .footprint import polygons
-from .placement import auto_place_all, placement_problem
+from .placement import (
+    MIN_TEXT_HEIGHT_MM,
+    Placement,
+    interactive_placements,
+    placement_problem,
+    placement_warnings,
+)
 from .ui_common import (
     ACCENT,
     BG,
@@ -33,12 +40,23 @@ class PlacementWindow:
         self.regions = list(regions)
         self.root, self.footprint = root, footprint
         self.surface = union_all(self.regions)
+        self.recommended_surface = self.surface.intersection(footprint.buffer(-settings.margin_mm))
         self.parts = len(list(polygons(footprint)))
-        self.placements, self.initial, self.settings = list(placed), list(placed), settings
+        self.placements, self.settings = list(placed), settings
         self.selected = 0
         self.result = None
         self.drag_anchor = None
         self.demo = demo
+        self.text = (
+            placed[0].text
+            if placed
+            else settings.template.format(
+                material=material,
+                id=part_id,
+                prefix=settings.counter_prefix,
+                date=datetime.now(UTC).date().isoformat(),
+            )
+        )
         root.title("BaseMark · Place your stamp" + (" · Demo" if demo else ""))
         root.minsize(820, 590)
         style(root)
@@ -55,6 +73,14 @@ class PlacementWindow:
         body.rowconfigure(0, weight=1)
         drawing = ttk.Frame(body)
         drawing.grid(row=0, column=0, sticky="nsew", padx=(0, 22))
+        ttk.Label(
+            drawing,
+            text=f"Recommendations: text ≥ {settings.min_text_height_mm:g} mm; "
+            f"edge margin ≥ {settings.margin_mm:g} mm. Managers may apply with warnings.",
+            wraplength=650,
+        ).pack(anchor="w", pady=(0, 10))
+        self.status = ttk.Label(drawing, text="", wraplength=650, font=(FONT, 10, "bold"))
+        self.status.pack(anchor="w", fill="x", pady=(0, 8))
         self.canvas = tk.Canvas(
             drawing,
             background="#ecefe9",
@@ -77,7 +103,7 @@ class PlacementWindow:
         ttk.Label(sidebar, text="YOUR STAMP", foreground=MUTED, font=(FONT, 9, "bold")).pack(
             anchor="w"
         )
-        text = placed[0].text if placed else ""
+        text = self.text
         ttk.Label(sidebar, text=text, font=(FONT, 18, "bold"), wraplength=245).pack(
             anchor="w", pady=(10, 14)
         )
@@ -85,7 +111,7 @@ class PlacementWindow:
             ("Material", material),
             ("Part ID", part_id),
             ("Depth", f"{settings.layers} layers"),
-            ("Edge margin", f"{settings.margin_mm:g} mm"),
+            ("Suggested margin", f"{settings.margin_mm:g} mm"),
             ("Stamps", None),
         ]:
             row = ttk.Frame(sidebar)
@@ -113,8 +139,7 @@ class PlacementWindow:
         self.remove_button = ttk.Button(actions, text="Remove", command=self.remove)
         self.remove_button.grid(row=0, column=1, sticky="ew", padx=(4, 0))
         ttk.Button(sidebar, text="Auto place all", command=self.auto).pack(fill="x")
-        self.status = ttk.Label(sidebar, text="", wraplength=245, font=(FONT, 10, "bold"))
-        self.status.pack(anchor="w", pady=(14, 7))
+        ttk.Button(sidebar, text="Add stamp", command=self.add).pack(fill="x", pady=(6, 0))
         separator = tk.Frame(root, background=LINE, height=1)
         separator.pack(side="bottom", fill="x", before=body)
         footer = ttk.Frame(root)
@@ -214,7 +239,8 @@ class PlacementWindow:
             for y in range(16, h, 24):
                 self.canvas.create_oval(x, y, x + 1, y + 1, fill="#cdd6cc", outline="")
         self.geometry(self.footprint, "#d3dcd2", "#ecefe9", "#9caca0")
-        self.geometry(self.surface, "#e4eae0", "#d3dcd2")
+        self.geometry(self.surface, "#dce5d8", "#d3dcd2")
+        self.geometry(self.recommended_surface, "#e4eae0", "#dce5d8")
         # The eroded region's holes are wider than the real part's holes. Restore
         # actual voids after drawing the margin band so they cannot look solid.
         for poly in polygons(self.footprint):
@@ -234,18 +260,31 @@ class PlacementWindow:
         self.canvas.create_line(26, h - 28, 26 + 10 * scale, h - 28, fill=INK, width=2)
         self.canvas.create_text(26, h - 40, text="10 mm", anchor="w", fill=MUTED, font=(FONT, 9))
         problem = placement_problem(self.placements, self.surface)
+        warnings = placement_warnings(self.placements, self.footprint, self.settings)
         self.height_label.configure(text=f"{self.placed.height:g} mm" if self.placed else "—")
         self.parts_label.configure(text=f"{len(self.placements)} of {self.parts} parts")
         if not problem:
             count = len(self.placements)
             text = "✓  Fits the solid surface" if count == 1 else f"✓  All {count} stamps fit"
         elif not self.placements:
-            text = "No stamps left. Use Auto place all, or Skip label."
+            text = "No stamps placed. Use Add stamp or Auto place all."
         elif problem == "two stamps overlap":
             text = "Stamps overlap. Move the red stamp apart."
         else:
-            text = "Move the red stamp inside the safe area"
-        self.status.configure(text=text, foreground=DANGER if problem else ACCENT)
+            text = "Move the red stamp inside the solid area."
+        if self.surface.is_empty:
+            text = (
+                "No solid area through this depth and roof. Reduce depth in Settings "
+                "and export again, or export without a stamp."
+            )
+        if not problem and warnings:
+            text = "Warning: " + " ".join(warnings)
+        self.status.configure(text=text, foreground=DANGER if problem or warnings else ACCENT)
+        self.ok.configure(
+            text="Close preview"
+            if self.demo
+            else ("Apply with warnings →" if warnings and not problem else "Apply stamp →")
+        )
         self.ok.configure(state="disabled" if problem else "normal")
         self.remove_button.configure(state="normal" if self.placements else "disabled")
 
@@ -289,7 +328,7 @@ class PlacementWindow:
 
     def resize(self, delta):
         if self.placed:
-            height = min(12.0, max(self.settings.min_text_height_mm, self.placed.height + delta))
+            height = min(12.0, max(MIN_TEXT_HEIGHT_MM, self.placed.height + delta))
             self.placed = replace(self.placed, height=height)
             self.draw()
 
@@ -305,16 +344,18 @@ class PlacementWindow:
             self.draw()
 
     def auto(self):
-        try:
-            self.placements = auto_place_all(
-                self.initial[0].text if self.initial else "",
-                self.regions,
-                self.settings.text_height_mm,
-                self.settings.min_text_height_mm,
-            )
-        except Exception:
-            self.placements = list(self.initial)
+        self.placements = interactive_placements(
+            self.text, self.footprint, self.regions, self.settings
+        )
         self.selected = 0
+        self.draw()
+
+    def add(self):
+        point = (
+            self.surface if not self.surface.is_empty else self.footprint
+        ).representative_point()
+        self.placements.append(Placement(self.text, self.settings.text_height_mm, point.x, point.y))
+        self.selected = len(self.placements) - 1
         self.draw()
 
     def accept(self):
@@ -332,8 +373,9 @@ def choose_placement(footprint, regions, placed, settings, material, part_id, *,
     try:
         root = tk.Tk()
     except tk.TclError:
-        print("BaseMark: no display available; using automatic placement.", file=sys.stderr)
-        return placed
+        raise SafeSkip(
+            "no display available for manager review; use auto mode for unattended exports"
+        ) from None
     try:
         window = PlacementWindow(
             root, footprint, regions, placed, settings, material, part_id, demo=demo

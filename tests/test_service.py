@@ -165,13 +165,13 @@ def test_hardlinked_lock_cannot_truncate_gcode(job_file, tmp_path):
 
 
 def test_interactive_skip_explains_itself_but_auto_mode_stays_silent(job_file, tmp_path, notices):
-    job_file.write_text(coupon(width=5, depth=5))
+    job_file.write_text(coupon() + "G2 X20 Y20 I1 J0 E1\n")
     config = str(tmp_path / "config.toml")
     assert main(["--config", config, "--mode", "auto", str(job_file)]) == 0
     assert notices == []
     assert main(["--config", config, str(job_file)]) == 0
     ((message, options),) = notices
-    assert "solid through the stamp depth" in message and not options.get("stamped")
+    assert "G2" in message and not options.get("stamped")
     save_settings(tmp_path / "config.toml", Settings(notify_skips=False))
     assert main(["--config", config, str(job_file)]) == 0
     assert len(notices) == 1
@@ -222,3 +222,63 @@ def test_quiet_desktop_executable_can_be_the_slicer_hook(job_file, tmp_path):
     config = str(tmp_path / "config.toml")
     assert desktop(["--config", config, "--mode", "auto", str(job_file)]) == 0
     assert job_file.read_text().startswith("; BASEMARK stamp 001")
+
+
+@pytest.mark.parametrize("dimensions", [{"width": 5, "depth": 5}, {"layers": 3}])
+def test_small_and_thin_parts_reach_manager_review(job_file, tmp_path, dimensions):
+    from shapely import union_all
+
+    from basemark.placement import placement_problem, placement_warnings
+
+    job_file.write_text(coupon(**dimensions))
+    original = job_file.read_bytes()
+    reviewed = []
+
+    def choose(footprint, regions, placed, settings, *args):
+        reviewed.append(True)
+        if "layers" in dimensions:
+            assert not regions and not placed
+            return None
+        assert placed
+        assert not placement_problem(placed, union_all(regions))
+        warnings = placement_warnings(placed, footprint, settings)
+        assert any("Text is below" in warning for warning in warnings)
+        assert any("edge margin" in warning for warning in warnings)
+        return placed
+
+    result = process(job_file, tmp_path / "config.toml", {}, {}, choose=choose)
+    assert reviewed == [True]
+    assert result.status == ("skipped" if "layers" in dimensions else "stamped")
+    assert (job_file.read_bytes() == original) == ("layers" in dimensions)
+    if "layers" in dimensions:
+        assert not (tmp_path / "counter.json").exists()
+        assert not (tmp_path / "log.csv").exists()
+
+
+def test_manager_can_accept_inside_recommended_margin(job_file, tmp_path):
+    from basemark.placement import Placement
+
+    def choose(footprint, regions, placed, settings, *args):
+        # The coupon begins around X=10. This is within solid coverage but less
+        # than the default 2 mm from the edge, at a height below recommendation.
+        return [Placement("(PLA)", 1, 12, 20)]
+
+    result = process(job_file, tmp_path / "config.toml", {}, {}, choose=choose)
+    assert result.status == "stamped"
+
+
+def test_manager_still_cannot_stamp_a_through_cut(job_file, tmp_path):
+    from basemark.placement import Placement
+
+    job_file.write_text(coupon(layers=3))
+    original = job_file.read_bytes()
+    with pytest.raises(SafeSkip, match="outside"):
+        process(
+            job_file,
+            tmp_path / "config.toml",
+            {},
+            {},
+            choose=lambda *args: [Placement("(PLA)", 1, 40, 20)],
+        )
+    assert job_file.read_bytes() == original
+    assert not (tmp_path / "counter.json").exists()

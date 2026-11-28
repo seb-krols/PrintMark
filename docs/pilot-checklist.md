@@ -1,5 +1,10 @@
 # Print-shop pilot checklist (first test day)
 
+The [3D companion](3d-editor.md) has a separate prototype workflow. Its native Orca parts
+must be inspected and physically qualified before shop use; this checklist's original
+Prusa G-code hook checks do not qualify the new 3D path. Keep a control for each 3D specimen
+and compare side-wall detail, letter counters, remaining walls and support removal.
+
 Print this page. Tick each box, write the results into a copy of
 [lab-results.csv](../examples/lab-results.csv), and photograph every underside next to a
 card showing its ID. Estimated time: half a day, mostly print time.
@@ -22,7 +27,7 @@ export, `last-export.json`, `log.csv` and `counter.json` from `%APPDATA%\BaseMar
 
 - [ ] Slice `examples\basemark-coupon.stl` (in the BaseMark install folder) and export once
       with the **original** preset (no hook). Keep this file as the unstamped control job.
-- [ ] Settings → **Diagnostics → Check G-code…** on that file → "Preview >PLA< A001 …".
+- [ ] Settings → **Diagnostics → Check G-code…** on that file → "Preview (PLA) …".
       If it says "would be skipped", stop and record the reason.
 - [ ] Export again with the **BaseMark preset**. The placement window opens in front of
       PrusaSlicer. Press **Enter**.
@@ -32,6 +37,14 @@ export, `last-export.json`, `log.csv` and `counter.json` from `%APPDATA%\BaseMar
   - [ ] layer 3 (the roof) is complete; the skirt, purge line and upper layers look normal.
 - [ ] **Skip label** (Esc) on a second export → file unchanged, Find part shows no new ID.
 - [ ] **Find part**: type the ID (e.g. `A001`) → material, time and file name appear.
+- [ ] Default stamp is `(PLA)` without numbering. For physical part lookup, change the
+      template to `({material}) {id}`, export again and verify the printed ID matches the log.
+- [ ] A small part opens the editor. Shrink below the recommended height and move inside the
+      suggested edge margin: warnings appear and **Apply with warnings** remains enabled
+      while the rectangle fits solid material. Inspect the exported G-code before printing.
+- [ ] Remove every stamp, then **Add stamp** and resize it. The stamp can be restored.
+- [ ] A part too thin for the configured depth opens with an explanation; Apply is disabled.
+      Skip it without changing G-code or consuming an ID, or reduce depth and export again.
 
 ## C. First prints (≈ 2 h, normal supervision)
 

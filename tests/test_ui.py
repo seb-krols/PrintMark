@@ -7,6 +7,7 @@ import pytest
 from shapely import union_all
 
 from basemark.config import load_settings
+from basemark.popup import choose_placement as real_choose_placement
 from basemark.service import demo_data
 
 
@@ -203,3 +204,85 @@ def test_settings_open_while_an_export_holds_the_counter(root, tmp_path):
     with Counter(tmp_path / "counter.json"):
         app = SettingsWindow(root, tmp_path / "config.toml")
     assert app.values["counter_next"].get() == "7"
+
+
+def test_manager_can_resize_below_minimum_and_accept_margin_warning(root):
+    from shapely.geometry import box
+
+    from basemark.config import Settings
+    from basemark.placement import Placement
+    from basemark.popup import PlacementWindow
+
+    root.overrideredirect(True)
+    footprint = box(0, 0, 40, 20)
+    app = PlacementWindow(
+        root,
+        footprint,
+        [footprint],
+        [Placement("(PLA)", 4, 8, 8)],
+        Settings(),
+        "PLA",
+        "001",
+    )
+    root.update()
+    app.resize(-2)
+    assert app.placed.height == 2
+    app.placed = replace(app.placed, x=4)
+    app.draw()
+    root.update()
+    assert "recommended 4 mm" in app.status.cget("text")
+    assert "recommended 2 mm edge margin" in app.status.cget("text")
+    assert app.status.winfo_height() >= app.status.winfo_reqheight()
+    assert str(app.ok.cget("state")) == "normal"
+    assert "warnings" in app.ok.cget("text")
+    expected = list(app.placements)
+    app.accept()
+    assert app.result == expected
+
+
+def test_empty_editor_can_add_resize_and_restore_stamp(root):
+    from shapely.geometry import box
+
+    from basemark.config import Settings
+    from basemark.popup import PlacementWindow
+
+    footprint = box(0, 0, 5, 5)
+    app = PlacementWindow(root, footprint, [footprint], [], Settings(), "PLA", "001")
+    root.update()
+    assert str(app.ok.cget("state")) == "disabled"
+    app.add()
+    assert app.placed.text == "(PLA)"
+    app.resize(-5)
+    assert str(app.ok.cget("state")) == "normal"
+    app.remove()
+    app.auto()
+    assert app.placements and str(app.ok.cget("state")) == "normal"
+
+
+def test_no_solid_region_is_explained_in_editor(root):
+    from shapely.geometry import box
+
+    from basemark.config import Settings
+    from basemark.popup import PlacementWindow
+
+    app = PlacementWindow(root, box(0, 0, 40, 20), [], [], Settings(), "PLA", "001")
+    root.update()
+    assert "Reduce depth" in app.status.cget("text")
+    app.add()
+    assert str(app.ok.cget("state")) == "disabled"
+    app.accept()
+    assert app.result is None and root.winfo_exists()
+
+
+def test_missing_display_never_implicitly_accepts_advisories(monkeypatch):
+    import tkinter as tk
+
+    from basemark.config import Settings
+    from basemark.errors import SafeSkip
+
+    def unavailable():
+        raise tk.TclError("no display")
+
+    monkeypatch.setattr(tk, "Tk", unavailable)
+    with pytest.raises(SafeSkip, match="manager review"):
+        real_choose_placement(None, [], [], Settings(), "PLA", "001")

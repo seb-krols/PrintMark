@@ -10,6 +10,51 @@ from .errors import SafeSkip
 from .footprint import polygons
 from .text_geom import text_polygons
 
+MIN_TEXT_HEIGHT_MM = 0.1  # Positive geometry bound, not a readability recommendation.
+
+
+def interactive_placements(text, footprint, regions, settings):
+    """Prefer recommendations, then offer a smaller/closer stamp for manager review."""
+    placements = []
+    inset = footprint.buffer(-settings.margin_mm)
+    for region in regions:
+        for surface, minimum in (
+            (region.intersection(inset), settings.min_text_height_mm),
+            (region, settings.min_text_height_mm),
+            (region, MIN_TEXT_HEIGHT_MM),
+        ):
+            if surface.is_empty:
+                continue
+            try:
+                placements.append(
+                    auto_place(
+                        text,
+                        surface,
+                        settings.text_height_mm,
+                        min(minimum, settings.text_height_mm),
+                    )
+                )
+                break
+            except SafeSkip:
+                pass
+    return placements
+
+
+def placement_warnings(placements, footprint, settings):
+    warnings = []
+    if any(p.height < settings.min_text_height_mm - 1e-6 for p in placements):
+        warnings.append(
+            f"Text is below the recommended {settings.min_text_height_mm:g} mm; "
+            "readability may suffer."
+        )
+    inset = footprint.buffer(-settings.margin_mm)
+    if any(not p.fits(inset) for p in placements):
+        warnings.append(
+            f"Stamp is inside the recommended {settings.margin_mm:g} mm edge margin; "
+            "edges or holes may print poorly."
+        )
+    return warnings
+
 
 @dataclass(frozen=True)
 class Placement:

@@ -1,16 +1,35 @@
 # PrintMark / BaseMark
 
 **Material identity, printed in.** BaseMark is a PrusaSlicer post-processor that stamps the
-filament type and a running part ID into the **bottom layers** of every print, for example
-`>PETG< A042`. The text is recessed into the underside, so even a failed print that kept its
+filament type into the **bottom layers** of every print, for example `(PETG)`.
+Numbering is optional: set the stamp template to `({material}) {id}` to print `(PETG) A042`.
+The text is recessed into the underside, so even a failed print that kept its
 base still says what it is made of when it reaches the recycling bin.
 
 Built at the UBC IGEN 3D Print Shop by Sebastians Krols. PrintMark is the repository;
 BaseMark is the application.
 
+## 3D marking preview: OrcaSlicer
+
+A new local editor places recessed or raised material text on planar model faces, including
+vertical sides, **before slicing**. It shows a Boolean solid preview and exports native
+Orca parts in a new 3MF project. The source stays unchanged.
+
+```bash
+uv run printmark-3d --demo
+uv run printmark-3d /path/to/model.stl
+uv run printmark-3d /path/to/orca-project.3mf
+```
+
+This is the 0.10.0a1 preview, branching from 0.4; the separate 0.9.x legacy work is not
+included. Source and portable build recipes include the 3D editor with local draft recovery.
+Native Windows/macOS 3D builds remain unqualified. Read the [3D editor guide](docs/3d-editor.md) for supported project types,
+text-editing persistence limits, real-slicer checks and the path to a distributable product.
+Curved wrapping and physical print qualification remain future work.
+
 ![Placement window: every part on the plate gets a stamp, shown as read from below](docs/images/placement.png)
 
-> **Status: v0.4 lab pilot.** Real PrusaSlicer 2.8.1 output from the official
+> **Legacy underside status: v0.4 lab pilot foundation.** Real PrusaSlicer 2.8.1 output from the official
 > `Original Prusa i3 MK3S & MK3S+` / `0.20mm QUALITY @MK3` presets (PLA, PETG, ASA, FLEX, every
 > MK3 layer-height preset, 0.6 mm nozzle) is tested and stamps. Native Windows builds and
 > physical printing are **not yet qualified**. See [what still needs Windows](docs/windows-handoff.md)
@@ -22,7 +41,10 @@ BaseMark is the application.
 2. BaseMark reads the selected filament type, finds the first-layer footprint of **each
    separate part** and the area that is solid through the stamp depth plus a roof layer.
 3. A placement window shows the stamps **from below** (as you will read them). Drag, resize,
-   rotate or remove them, or press **Enter**. In automatic mode there is no window.
+   rotate, add or remove them, or press **Enter**. Recommended text height and edge margin
+   produce warnings, which print shop managers can accept. Small or thin understood jobs
+   still open the editor, even when no stamp can be placed automatically.
+   In automatic mode there is no window and the configured recommendations remain limits.
 4. BaseMark removes the extrusion under the mirrored lettering in the first 1–3 layers,
    writes the file atomically, advances the counter and appends a CSV record.
 
@@ -45,16 +67,19 @@ Follow the [pilot checklist](docs/pilot-checklist.md) for the first day of shop 
 
 | Task | How |
 | --- | --- |
-| Stamp a job | Export as usual; the placement window opens. **Enter** applies. |
+| Stamp a job | Export as usual; the placement window opens. **Enter** applies, including visible height/margin warnings. |
 | Skip one job | **Skip label** / **Esc**. Nothing changes and no ID is used. |
 | Skip one part on a plate | Click its stamp, then **Remove** / **Del**. |
 | Fine adjustment | Arrow keys move 0.5 mm (Shift: 2 mm), **R** rotates, **+/−** resizes, **Tab** selects the next stamp. |
-| Identify a part | **Settings → Find part**, type the ID. `?` stands in for an unreadable character (`A0?2`). |
+| Print an ID | **Settings → Stamp → Label template**: use `({material}) {id}`. Saved templates are preserved on upgrade. |
+| Identify a numbered part | **Settings → Find part**, type the printed ID. `?` stands in for an unreadable character (`A0?2`). |
 | Back up the records | **Settings → Identity & records → Back up records…** (ZIP of settings, counter and log). |
 | See what happened | **Settings → Diagnostics** shows the last export result. |
 
 ![Find a part from its printed ID](docs/images/find-part.png)
 
+Material-only stamps do not uniquely identify a job. An internal ID is still recorded for
+each stamped export; include `{id}` in the template if staff need to look up a physical part.
 Part lookup is forgiving: an exact match wins, otherwise IDs that differ only in case or
 leading zeros are listed with a note. Each PC keeps its own CSV, so search on the PC whose
 prefix is printed on the part (or a copy of its log with `--log-file`).
@@ -66,7 +91,7 @@ prefix is printed on the part (or a copy of its log with `--log-file`).
 | PrusaSlicer plain-text G-code; PrusaSlicer comments for layers, features and widths | Binary `.bgcode`, `.gcode.3mf`, arcs (`G2/G3`), firmware retraction, volumetric E |
 | One extruder and one filament type | Multi-material/tool changes, colour changes (`M600`) mid-print |
 | Relative or absolute E, `G90/G91`, `G92 E` | Sequential "complete objects" printing, vase mode |
-| Every separate part on the plate, up to 24 (same ID on each) | Parts too small for the minimum text, sparse bottoms |
+| Every separate part on the plate, up to 24 (same text on each) | Sparse bottoms; auto mode skips parts below the configured limits |
 | Official Prusa printer start/end G-code (`M907`, `M572`, `M593`, `M862.x`, …) | Unknown commands. Each check lists **all** of them at once. |
 | A stamp needs solid layers through its depth, a solid roof **and** a layer above the roof | Parts too thin: the roof would be the visible top surface |
 
@@ -76,8 +101,20 @@ mode, tool, filament and conditional-execution codes can never be allowed.
 
 This is **toolpath subtraction**, not reslicing: no retractions or bridge planning are added.
 The bead width and ooze soften the lettering; readability, adhesion and roof quality must be
-measured on real prints ([lab validation plan](docs/lab-validation.md)). The `>PLA<` style is
+measured on real prints ([lab validation plan](docs/lab-validation.md)). Material text is
 not a claim of ISO certification. A label is only as accurate as the selected filament profile.
+
+Managers can resize below the recommended minimum (down to the 0.1 mm positive geometry
+bound, which is not a readability guarantee) and place inside the suggested margin. The
+window shows **Apply with warnings**. Solid coverage through the recess and roof, continuing
+material above the roof, and non-overlapping stamps are still required. A part without that
+coverage opens for inspection but cannot be stamped at the current depth; reduce depth in
+Settings and export again. Unsupported G-code is still exported unchanged.
+
+See an [example of manager-accepted warnings](docs/images/placement-warnings.png).
+The [OrcaSlicer-first 3D roadmap](docs/roadmap.md#current-direction-orcaslicer-first-prusaslicer-retained)
+compares integration options. The new companion supports an initial Orca 3D workflow;
+the existing G-code post-processor remains PrusaSlicer-only.
 
 ## Settings
 
@@ -90,10 +127,10 @@ notes → command-line options**. A commented example is in [examples/config.tom
 | --- | --- | --- |
 | `enabled` | `true` | Master switch |
 | `mode` | `"interactive"` | Placement window, or `"auto"` (never asks) |
-| `template` | `">{material}< {id}"` | Must contain `{material}` and `{id}`; `{date}`, `{prefix}` optional |
-| `text_height_mm` / `min_text_height_mm` | `6.0` / `4.0` | Cap height; auto placement rotates 90° before shrinking |
+| `template` | `"({material})"` | Must contain `{material}`; `{id}`, `{date}`, `{prefix}` optional |
+| `text_height_mm` / `min_text_height_mm` | `6.0` / `4.0` | Cap height / recommended minimum; managers can shrink further in interactive mode |
 | `layers` | `2` | Recess depth, 1–3 layers |
-| `margin_mm` | `2.0` | Keep-out from part edges and holes (≥ 0.5) |
+| `margin_mm` | `2.0` | Suggested distance from edges and holes (0–20 mm); warning in interactive mode, limit in auto mode |
 | `stamp_all_parts` | `true` | Stamp every separate part; `false` = largest part only |
 | `notify_skips` | `true` | Interactive mode: explain a skipped export in a dialog |
 | `counter_prefix` | `""` | Unique per slicing PC |

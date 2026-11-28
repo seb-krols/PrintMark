@@ -1,5 +1,5 @@
 # PyInstaller build: one folder with the console slicer hook and, on Windows, the
-# windowed settings app. Both executables share one _internal runtime folder.
+# windowed settings app, plus the offline 3D editor. Executables share one _internal folder.
 #
 #   uv run pyinstaller --noconfirm --clean packaging/basemark.spec
 #
@@ -14,6 +14,7 @@ from PyInstaller.utils.hooks import collect_data_files
 HERE = Path(SPECPATH)  # noqa: F821 - provided by PyInstaller; this packaging/ folder
 ROOT = HERE.parent
 DATAS = collect_data_files("basemark")
+DATAS += [(str(ROOT / "THIRD_PARTY_NOTICES.md"), "basemark/assets")]
 
 
 def build(script, name, console):
@@ -38,6 +39,8 @@ def build(script, name, console):
 
 hook, hook_exe = build("entrypoint.py", "basemark", True)
 parts = [hook_exe, hook.binaries, hook.datas]
+editor, editor_exe = build("editor3d_entrypoint.py", "printmark-3d", True)
+parts += [editor_exe, editor.binaries, editor.datas]
 if sys.platform == "win32":
     desktop, desktop_exe = build("desktop_entrypoint.py", "basemark-desktop", False)
     parts += [desktop_exe, desktop.binaries, desktop.datas]

@@ -1,4 +1,19 @@
+## 0.10.0a1 3D preview
+
+This preview branches from 0.4 and does not replace the separate 0.9.x Windows releases.
+Use `uv run printmark-3d --demo`, or install the preview wheel into a Python 3.11+ environment.
+A locally built Linux portable archive includes `printmark-3d`; extract the whole archive,
+keep `_internal` beside it, and run `./printmark-3d --demo`. A WebGL 2 browser is required.
+The Linux binary is built on Arch Linux; older glibc systems may need the wheel/source.
+Recover valid unexported work with `printmark-3d --recover`. See [the guide](docs/3d-editor.md).
+Windows/macOS binaries and physical prints have not been qualified for this preview.
+The older Windows pilot instructions below describe the 0.4 foundation.
+
 # Install BaseMark on Windows
+
+The new [PrintMark 3D companion preview](docs/3d-editor.md) currently runs from Python/source
+with `uv run printmark-3d --demo`. The Windows installer described below installs the existing
+PrusaSlicer underside utility; it has not yet been extended/qualified for the 3D companion.
 
 BaseMark is the application in the **PrintMark** repository. It targets Windows 10/11 x64,
 PrusaSlicer and plain-text G-code. Python is not needed. Printer/profile qualification and
@@ -55,7 +70,9 @@ preset that should stamp needs the hook. Optional additions after the quoted pat
 2. BaseMark **Diagnostics → Check G-code…** on that file. It uses your saved settings, changes
    nothing and uses no ID. A problem is shown with every unsupported command listed.
 3. Export with the hook. The placement window shows the part(s) **from below**. Each separate
-   part gets its own stamp with the same ID. **Enter** applies. Diagnostics then shows the result.
+   eligible part gets the material stamp, such as `(PLA)`. **Enter** applies, including any
+   visible text-height or edge-margin warnings. Managers make that choice. Diagnostics then
+   shows the result. To print numbering too, set **Stamp → Label template** to `({material}) {id}`.
 4. Open the **exported file** in PrusaSlicer's G-code Viewer (*File → G-code preview*). The
    normal preview shows the toolpaths from before post-processing.
 5. Print under normal supervision: MK3S PLA/smooth first, then PETG/textured. Follow the
@@ -69,6 +86,13 @@ BaseMark does not package `.gcode.3mf` files.
 - **Placement window:** drag a stamp or use the arrow keys (Shift = 2 mm). **R** rotates,
   **+/−** resizes, **Del** removes the selected stamp (e.g. on a sealing face), **Tab** selects
   the next one, **Esc** skips the whole label (nothing changes, no ID used).
+- **Small parts:** the window opens even if the recommended height/margin cannot be met.
+  **+/−** can go below the recommended text height; **Apply with warnings** accepts those
+  choices. **Add stamp** restores a removed stamp or adds one when automatic placement fails.
+  Solid material through the recess and roof remains required. Thin parts open for inspection;
+  if there is no solid area, lower **Depth (layers)** in Settings and export again.
+- **Existing settings:** upgrades retain your saved template. Change it to `({material})`
+  for material only. Internal export IDs and history remain active with either template.
 - **"BaseMark · Not stamped" dialog:** the job was exported **unchanged**; the reason is
   shown. Fix it (for example arc fitting) and export again, or print it unlabelled.
   Turn this off with *Stamp → Explain skipped exports*. Automatic mode never shows it.
@@ -98,7 +122,7 @@ config locally and add `--config "C:\path\config.toml"` to the hook, so the pref
 | Symptom | Action |
 | --- | --- |
 | No placement window and no dialog | The hook is missing from the selected print preset, or BaseMark is switched off. Check Diagnostics → Last export. |
-| "Not stamped: … does not fit / too thin / no area is solid" | The part is too small, narrow or thin for the current size/depth. The message says what to try: fewer layers, a smaller margin or minimum size, or print it unlabelled. |
+| "Not stamped: … does not fit / too thin / no area is solid" | Auto mode enforces configured limits. Interactive mode opens the editor for small/thin understood jobs; a missing roof/solid area still needs fewer depth layers or an unchanged export. |
 | "Not stamped: unsupported … command …" | The printer profile emits commands BaseMark does not know. All are listed. Arcs (`G2/G3`): turn off arc fitting. Others: send the list and a small export to the developer. Only reviewed **non-motion M-codes** may go in *PrusaSlicer setup → Extra allowed M-codes*. |
 | "Stamped, audit pending … Excel" | The G-code **is** stamped. Close `log.csv` in Excel; the next export (or Diagnostics → Recover) finishes the record. |
 | Missing temporary file / pending audit | *Diagnostics → Recover from exported G-code…* with the exact stamped file. See [recovery](docs/recovery.md). |

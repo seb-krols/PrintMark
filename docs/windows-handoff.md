@@ -1,5 +1,50 @@
 # Windows handoff: build, verify and qualify BaseMark v0.4 on Windows
 
+## 3D companion: new qualification work
+
+Previously released Windows installers do not include `printmark-3d`. The new portable
+build recipe includes it, but has only been exercised on Linux. Before offering it for
+routine Windows use:
+
+1. Install the wheel into a clean Python 3.11+ environment and run `printmark-3d --demo`.
+   Pass: local browser opens, no CDN/internet requests are needed, WebGL 2 works, and the
+   model can be orbited and a vertical face selected. On a browser without WebGL, a clear
+   message must replace the model view.
+2. Recess and raise `(PLA)` on a vertical side; vary height/depth/rotation/offsets. Pass:
+   Boolean preview agrees with the geometry imported into Orca, and invalid coverage/depth
+   blocks export while size/margin warnings can be accepted.
+3. Export/reopen in Orca 2.5.2 and compare with an unmarked control. Pass: stamp is a native
+   negative/normal part and Orca regenerates walls around it. Repeat on actual shop projects
+   with external meshes, painting, modifiers, multiple plates and chosen profiles. Inspect
+   final G-code, then physically qualify specimens under the pilot procedure.
+4. Keep the PrintMark master and separately re-save in Orca. Pass: PrintMark master restores
+   parameters; the Orca re-save's missing manifest is detected instead of duplicating the
+   cutter. This persistence limitation must be resolved before routine shop deployment.
+5. Package the dedicated 3D entry point, all static browser/font assets, the Manifold kernel
+   and dependency licenses. Pass: clean-machine/offline installation, upgrade/uninstall,
+   display scaling, firewall behavior and browser choice are tested. No slicer binary is
+   bundled by default. Signing and final license review are release work.
+
+## Unreleased placement changes: additional Windows checks
+
+1. With a new settings file, export a qualified coupon. Pass: stamp text is `(PLA)` with no
+   printed ID; Diagnostics and CSV still contain the internal export ID. Set the template
+   to `({material}) {id}` and export again. Pass: the ID is now printed and matches the CSV.
+   Reopen an older settings file. Pass: its existing template is preserved.
+2. Export a small solid part in interactive mode. Pass: the placement editor opens, even
+   when configured height/margin recommendations cannot be met. Reduce height below 4 mm
+   and place inside the suggested 2 mm margin while remaining inside solid coverage.
+   Pass: readable warnings and **Apply with warnings** appear; Apply is enabled. Inspect
+   exported G-code; physically qualify legibility/adhesion separately before routine use.
+3. Remove all stamps, use **Add stamp**, resize and move it. Pass: a stamp can be restored,
+   overlaps/out-of-solid placement disable Apply, height/margin warnings alone do not.
+4. Export a three-layer part at two-layer stamp depth. Pass: editor opens with an explanation
+   and Apply disabled; skip leaves G-code and counter unchanged. Change depth to one layer
+   in Settings and re-export. Pass: placement is available if adequate solid coverage exists.
+5. At 100%, 125% and 150% display scaling, check the recommendation banner, warning text and
+   Apply button fit on screen and are readable. Test keyboard Enter acceptance and Esc skip.
+   Automatic mode must continue to enforce configured height and margin without a dialog.
+
 **Audience:** an engineer or coding agent working on a **Windows 10/11 x64 PC**, ideally one of
 the UBC IGEN 3D Print Shop's slicing PCs or an identical image. Everything that could be done
 and tested on Linux is already done. This file lists what **only Windows can prove**, in order,

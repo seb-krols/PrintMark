@@ -1,5 +1,20 @@
 # Architecture decisions
 
+## 3D companion boundary
+
+The new `printmark-3d` entry point is separate from the underside G-code writer. Its
+immutable mesh/placement core (`model3d.py`) uses vector text and double-precision Manifold
+Boolean operations for solid containment and a real cut/union preview. `project3mf.py`
+copies Orca projects and upserts native positive/negative volumes; `editor3d.py` exposes a
+loopback-only session to a vendored Three.js view. No external asset host or printer API is
+required. Original mesh files and triangle painting are preserved in project exports.
+
+This is a deliberate extension beyond the old brief's no-new-dependencies/Tk-only limits.
+The existing Tk utility stays in place; the new 3D surface editor needs a 3D-capable view and
+solid kernel. Numerical geometry code is independent of both interfaces and can support a
+future native Orca adapter and a separate Prusa project adapter. See the
+[3D editor guide](3d-editor.md) for persistence limitations, tested boundaries and licensing.
+
 ## A local desktop post-processor
 
 BaseMark should be a small native utility launched by the slicer. The workflow does not need
@@ -56,12 +71,24 @@ plane selection, full-circle/radius handling and new tests. It is deliberately d
 
 Only annotated part extrusions contribute to the footprint. Skirt/brim/support/wipe/purge
 paths are excluded. Each separate first-layer island (up to the 24 largest) is treated as a
-part and auto-placed independently; parts where the label does not fit at the minimum size stay
-unlabelled, and the job is skipped only if no part fits. Islands that join above the first
+part and auto-placed independently. Automatic mode enforces the configured minimum height
+and margin; interactive mode first tries those recommendations, then offers a smaller stamp
+or reduced margin with visible warnings for manager acceptance. Jobs with no eligible region
+still open an empty editor for inspection. Islands that join above the first
 layer (a part with two feet) may therefore get two stamps with the same ID. Every stamp's full
-rectangle must fit the margin and solid deposited coverage through depth N plus a roof in layer
-N+1, stamps may not overlap, and the part must have deposited material in layer N+2 above the
-safe area so the roof is never the visible top skin.
+rectangle must fit solid deposited coverage through depth N plus a roof in layer N+1,
+and stamps may not overlap. The region is intersected with the filled exterior outlines of
+layer N+2, so a thin flange beneath a taller boss is not offered as stampable merely because
+the boss touches it somewhere. Filling those outlines avoids treating sparse infill stripes
+as isolated safe strips. Known limitation: this does not detect a blind pocket opening from
+the top and reaching that continuation layer; it is not a complete solid-model thickness test.
+
+The default text is `({material})`. `{id}` remains optional in the template; internal IDs,
+the counter and CSV records still track stamped exports. Existing saved templates are kept.
+Interactive placement validates against the physical region with zero extra edge margin.
+The configured margin is separately drawn and checked for warnings, as is text below the
+recommended minimum. Auto mode and dry runs remain conservative. A missing display cannot
+implicitly approve relaxed placements; the interactive export stays unchanged instead.
 
 Text outlines are mirrored in machine X. The UI mirrors the **entire scene** into an underside
 view, so holes, dragging and text stay in agreement. Rotations happen in machine coordinates.

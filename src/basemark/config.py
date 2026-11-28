@@ -26,7 +26,7 @@ def config_dir() -> Path:
 class Settings:
     enabled: bool = True
     mode: str = "interactive"
-    template: str = ">{material}< {id}"
+    template: str = "({material})"
     text_height_mm: float = 6.0
     min_text_height_mm: float = 4.0
     layers: int = 2
@@ -74,9 +74,9 @@ class Settings:
             if type(value) is not int or not low <= value <= high:
                 raise SafeSkip(f"{name} must be an integer from {low} to {high}")
         for name, low, high in [
-            ("text_height_mm", 4, 12),
-            ("min_text_height_mm", 4, 12),
-            ("margin_mm", 0.5, 20),
+            ("text_height_mm", 0.1, 12),
+            ("min_text_height_mm", 0.1, 12),
+            ("margin_mm", 0, 20),
         ]:
             value = getattr(self, name)
             if (
@@ -85,7 +85,7 @@ class Settings:
                 or not low <= value <= high
             ):
                 raise SafeSkip(f"{name} must be a finite number from {low} to {high}")
-        if self.min_text_height_mm > self.text_height_mm:
+        if self.mode == "auto" and self.min_text_height_mm > self.text_height_mm:
             raise SafeSkip("minimum text height must not exceed text height")
         for name in ("template", "counter_prefix", "counter_file", "log_file", "label"):
             if not isinstance(getattr(self, name), str):
@@ -109,8 +109,8 @@ class Settings:
                     raise ValueError("only {material}, {id}, {date}, {prefix} are supported")
         except ValueError as exc:
             raise SafeSkip(f"invalid template: {exc}") from exc
-        if not {"material", "id"} <= placeholders:
-            raise SafeSkip("template must include {material} and {id}")
+        if "material" not in placeholders:
+            raise SafeSkip("template must include {material}; {id} is optional")
         return self
 
     def paths(self, directory: Path) -> tuple[Path, Path]:

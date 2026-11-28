@@ -1,0 +1,201 @@
+# PrintMark 3D: OrcaSlicer companion preview
+
+This is a working **prototype**, separate from the existing PrusaSlicer underside hook.
+It adds raised or recessed text to planar faces before slicing, including vertical and
+inclined faces. OrcaSlicer generates the walls, infill, supports and printer instructions.
+It has not been qualified on physical prints. The portable build recipe includes the 3D
+command; native Windows/macOS builds still need testing. This 0.10.0a1 preview branches
+from 0.4 and does not incorporate the separate 0.9.x legacy releases.
+
+## Try it
+
+From the checkout with Python 3.11+ and uv:
+
+```bash
+uv run printmark-3d --demo
+uv run printmark-3d /path/to/model.stl
+uv run printmark-3d /path/to/orca-project.3mf
+```
+
+The editor opens in your browser. It runs locally, binds only to `127.0.0.1`, uses a random
+session URL, and loads its scripts from the installed package. No account, CDN or upload
+service is needed. It requires WebGL 2. Ctrl+C in the terminal stops it. `--no-browser`
+prints the address without opening it; `--port 8787` selects a fixed port.
+
+1. Open an STL or an **unsliced Orca 3MF project**. STL coordinates are interpreted as mm.
+2. Click a flat face to place the stamp. Drag to orbit, scroll to zoom, or use Fit view.
+3. Check the material against the actual slicer filament assignment. Change the text,
+   height, recess/raise operation, depth, in-plane offsets and rotation.
+4. Review the Boolean solid preview. Orange highlights the changed geometry. Small text,
+   edge clearance and thin remaining walls produce warnings; invalid coverage blocks export.
+5. Export a marked **Orca 3MF**. Open it in Orca, select/verify the printer, filament and
+   print profiles, and inspect the sliced result. The exported stamp is a native negative
+   part (recessed) or normal part (raised), not modified G-code.
+
+The source file stays unchanged. An imported Orca project's existing entry contents,
+including profiles, external mesh files, painting and modifiers, are copied; only the root
+model, part configuration and PrintMark manifest are changed. The browser downloads a new
+project. New STL-based projects carry geometry, not a qualified printer profile.
+
+Each object currently has one editable PrintMark stamp. Exporting again replaces that
+stamp. Exported stamps accumulate in the editor's in-memory draft across different objects.
+Valid placements are also checkpointed locally, including before export. Export includes
+checked placements on other objects, so switching objects does not discard them.
+
+## Editing and persistence
+
+**Recover latest draft** restores a previous session, or run `printmark-3d --recover`.
+Snapshots are atomic and separate for each session/opened model; a failed write preserves
+its previous snapshot and displays a warning. Invalid edits leave the last valid placement
+recoverable. Recovery revalidates geometry before loading, and never overwrites a source.
+Only validated placements are saved: incomplete/invalid edits and camera position are not.
+
+Drafts contain model data and stay on this PC under `~/.config/basemark/3d-recovery`
+(`%APPDATA%/BaseMark/3d-recovery` on Windows). `--recovery-dir PATH` chooses another folder;
+keep it on local storage. Previous snapshots are retained until you delete the `.pmdraft`
+files yourself. To recover an older snapshot, copy it into a separate recovery folder and
+start with `--recovery-dir THAT_FOLDER --recover`. Treat drafts as private model files.
+They are recovery files, not slicer exports. Download the marked 3MF for Orca.
+
+Local recovery protects the PrintMark session; it does not restore editing parameters
+from an Orca re-save or automatically merge model changes made there.
+
+Reopen a **PrintMark-generated** project directly in PrintMark to restore its text and
+placement parameters. Source geometry fingerprints prevent attachment to changed meshes.
+The adapter checks the owned stamp's mesh, operation and component transform before replacing
+it; externally changed stamps are refused rather than silently overwritten.
+
+**Keep this master separately from an Orca re-save.** Orca 2.5.0/2.5.2 preserve the native mesh
+part but drops the custom `Metadata/printmark.json` entry when saving. A re-saved file can
+still be sliced, and its part moved/resized in Orca, but it is not currently a reliable
+PrintMark text-editing master. On reimport, PrintMark detects the missing metadata. Reopen
+the original PrintMark master, or remove the old PrintMark part in Orca before adding a new
+one. Making this metadata survive native saves is a release blocker for routine shop use.
+
+Save placement downloads a JSON definition for scripted reproduction against the same model:
+
+```bash
+uv run printmark-3d model.stl --placement printmark-placement.json --output marked.3mf
+```
+
+The CLI refuses an existing output or the source path. The 3D prototype does not allocate
+IDs or append to the underside hook's CSV. Custom text can include a number manually;
+automatic ID reservation/auditing needs a dedicated pre-slice transaction design.
+
+## Supported boundaries
+
+- Flat exterior, underside, vertical and inclined planar faces; recessed and raised text.
+- Bundled Lato Bold vector outlines, printable ASCII, 1–80 characters. Font size is cap
+  height. Letter counters are retained; there is no image/raster conversion.
+- A closed, consistently oriented STL or an Orca-style millimetre project with native
+  component objects. Limits: 200,000 triangles across the project, 150 MB expanded 3MF.
+- A generic single material label is inferred only when the project has one filament type.
+  Multiple filament types leave material selection blank for explicit manager input. This
+  prototype does not infer the local filament from multi-colour painting.
+- Positive parts in an object are unioned for geometric validation/preview. Their source
+  meshes and per-part settings remain unchanged in the exported archive.
+- Rotated, scaled and mirrored build transforms are handled in world millimetres, then
+  cutter geometry is mapped back into the object's local frame.
+
+Currently refused: curved-surface wrapping, shared instances (make individual objects in
+Orca first), existing third-party negative volumes, unsupported required 3MF extensions,
+non-mm projects, open/non-manifold meshes, and sliced projects containing cached G-code.
+Prusa projects need a separate adapter; **do not treat the Orca 3MF output as Prusa-qualified**.
+The original PrusaSlicer G-code hook continues to work separately.
+
+Mesh closure, orientation, planar coverage and Boolean containment are checked, but this is
+not a certification of arbitrary self-intersecting CAD input or mechanical strength. Sampled
+wall thickness is additional information, not a minimum-wall guarantee. Preview and native
+slicer tolerance/resolution can differ. Physical print qualification remains necessary.
+
+## Architecture and why this route
+
+```mermaid
+flowchart LR
+    A[STL or Orca project snapshot] --> B[Immutable model and transforms]
+    B --> C[Surface placement and stamp definition]
+    C --> D[Vector extrusion and solid containment]
+    D --> E[Boolean preview]
+    D --> F[Native positive or negative part in project copy]
+    F --> G[Orca generates walls, infill and supports]
+```
+
+`model3d.py` owns geometry and placement, `project3mf.py` owns the Orca file contract, and
+`editor3d.py` owns the local transport. The browser is a view/controller. Neither geometry
+nor project handling depends on browser state or the old Tk window. No printer connection,
+command execution endpoint, cloud account or licensing service is introduced.
+
+Closed text prisms use constrained triangulation, including holes. Manifold performs
+Boolean operations in double precision. The recessed volume below the surface must lie
+inside the original solid, apart from a numerical tolerance; this detects cavities between
+sample rays. A small overlap avoids coplanar Boolean seams. The preview is a computed solid;
+the export retains editable native volume operands so Orca can generate its own toolpaths.
+
+A project export upserts an owned volume with a versioned definition and fingerprints. It
+does not rewrite original triangle indices, which would invalidate painting. Archives are
+read without extraction, bounded before decompression, and reject entities, duplicate paths,
+path traversal and cached toolpaths. The local API validates the session, Host and Origin;
+callers cannot choose server filesystem read/write paths.
+
+The documented plugin model API in Orca 2.5.0 is read-only. Its early-outline slicing hooks
+could regenerate toolpaths but are experimental and do not solve editable model persistence.
+Newer Orca development source has native MCP model/text commands; these were absent from
+the v2.5.0 and v2.5.2 release trees inspected here. Future integration should negotiate
+actual capabilities, use native undo/save and
+surface picking when available, and keep the file adapter as a tested fallback. A maintained
+slicer fork is not a prerequisite for the current implementation.
+
+Sources: [Orca host API](https://github.com/OrcaSlicer/OrcaSlicer/wiki/host),
+[slicing API](https://github.com/OrcaSlicer/OrcaSlicer/wiki/slicing),
+[development MCP tools](https://github.com/OrcaSlicer/OrcaSlicer/blob/main/docs/HLSD/mcp-tools.md),
+[Manifold](https://github.com/elalish/manifold).
+
+## Distribution and possible commercial use
+
+This preview retains the MIT license from its 0.4 base. The separate 0.9.x release line
+uses different licensing and is not merged here; review that policy before unifying releases. Manifold uses Apache 2.0,
+Three.js uses MIT, and the existing font/dependency licenses still apply. Third-party notices
+and the unmodified font license must accompany distributions. The browser assets are pinned
+and vendored, with their license and hashes, to avoid CDN availability/version drift.
+
+This implementation uses a separately installed Orca executable and independently written
+file-format handling; it does not copy Orca source, link to its libraries, or bundle its
+binary. Orca is AGPLv3. A future native modification or tightly integrated plugin needs its
+own licensing assessment; a process/file boundary alone is not a blanket legal exemption.
+Commercial sale and open-source licensing can coexist, but MIT also permits others to reuse
+and redistribute already released code. Confirm ownership and obtain a licensing review
+before promising a proprietary-only product or distributing a modified slicer.
+
+Sources: [Orca license](https://github.com/OrcaSlicer/OrcaSlicer/blob/main/LICENSE.txt),
+[GNU guidance on sale](https://www.gnu.org/philosophy/selling.html),
+[GNU license FAQ](https://www.gnu.org/licenses/gpl-faq.html).
+
+The defensible product value is a dependable workflow: consistent marks across machines,
+profile-aware validation, editable portable projects, tested installers, clear failure
+recovery, and physical qualification. Paid rollout/support and institution-wide configuration
+can add value without requiring a proprietary slicer fork. Billing, DRM and cloud storage
+are not part of this prototype.
+
+## Gates before a shop or commercial release
+
+1. Preserve editable definitions through Orca save/reopen/undo, and extend local draft recovery. Qualify multi-object/multi-plate projects and painted supports against
+   actual shop files, not just synthetic archives.
+2. Add per-volume filament binding, shared-instance semantics and other negative volumes.
+   Add the Prusa 3MF adapter through the same core. Keep profile/version compatibility explicit.
+3. Implement curved projection with curvature/distortion limits, solid containment and
+   geometric error bounds; do not approximate it by placing flat text through a cylinder.
+4. Print planar/vertical/inclined samples for recessed/raised text across nozzle/layer/material
+   combinations. Measure readable stroke sizes, support contact, remaining walls and errors.
+5. Build signed, tested Windows/macOS/Linux installers. Run clean-machine and offline
+   installation/upgrade tests; review the exact shipped libraries and licenses.
+
+Developer verification:
+
+```bash
+uv run pytest
+PRINTMARK_ORCA=/path/to/orca-slicer uv run pytest tests/test_orca3d_integration.py
+uv run printmark-3d --demo
+```
+
+The real-slicer test generates temporary software-only projects, reopens and slices them,
+and compares the marked wall with an unmarked control. It never sends a file to a printer.
