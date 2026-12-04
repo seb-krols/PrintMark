@@ -11,7 +11,7 @@ from functools import cached_property
 
 import numpy as np
 from manifold3d import Error, Manifold, Mesh64
-from shapely import constrained_delaunay_triangles, contains_xy, union_all
+from shapely import constrained_delaunay_triangles, segmentize, union_all
 from shapely.geometry import Point, Polygon
 from shapely.geometry.polygon import orient
 
@@ -22,6 +22,15 @@ from .text_geom import text_polygons
 MAX_TRIANGLES = 200_000
 SURFACE_TOLERANCE = 0.002
 OVERLAP = 0.02
+# Curved placement: projected text is refused beyond MAX_SLOPE (it would wrap
+# round an edge) and flagged as stretched beyond WARN_SLOPE.
+MAX_SLOPE = 45
+WARN_SLOPE = 20
+EDGE_MARGIN = 2
+MIN_CURVED_EDGE = 0.3
+MAX_CURVED_EDGE = 1.5
+MAX_REFINEMENT = 4
+MAX_STAMP_TRIANGLES = 150_000
 
 
 class ModelError(ValueError):
@@ -101,13 +110,16 @@ class Mesh:
             raise ModelError(
                 "The mesh contains degenerate triangles; repair it in the slicer first."
             )
-        edges = {}
-        for a, b, c in self.triangles:
-            for start, end in ((a, b), (b, c), (c, a)):
-                key = (min(start, end), max(start, end))
-                count, direction = edges.get(key, (0, 0))
-                edges[key] = (count + 1, direction + (1 if start < end else -1))
-        if any(count != 2 or direction != 0 for count, direction in edges.values()):
+        directed = np.concatenate(
+            [self.faces[:, [0, 1]], self.faces[:, [1, 2]], self.faces[:, [2, 0]]]
+        )
+        _, inverse, counts = np.unique(
+            np.sort(directed, axis=1), axis=0, return_inverse=True, return_counts=True
+        )
+        balance = np.bincount(
+            inverse.ravel(), weights=np.where(directed[:, 0] < directed[:, 1], 1, -1)
+        )
+        if (counts != 2).any() or balance.any():
             raise ModelError(
                 "Use a closed, consistently oriented mesh; repair it in the slicer first."
             )
@@ -240,8 +252,8 @@ class Stamp:
         return asdict(self)
 
 
-def surface_frame(mesh, stamp):
-    normal = mesh.normals[stamp.face]
+def surface_frame(mesh, stamp, normal=None):
+    normal = mesh.normals[stamp.face] if normal is None else unit(normal)
     up = np.array([0.0, 0.0, 1.0]) if abs(normal[2]) < 0.9 else np.array([0.0, 1.0, 0.0])
     u = unit(np.cross(up, normal))
     v = np.cross(normal, u)
@@ -249,6 +261,19 @@ def surface_frame(mesh, stamp):
     u, v = u * math.cos(angle) + v * math.sin(angle), -u * math.sin(angle) + v * math.cos(angle)
     origin = np.asarray(stamp.anchor) + stamp.offset_u * u + stamp.offset_v * v
     return origin, u, v, normal
+
+
+def smoothed_normal(mesh, face, anchor, radius):
+    """Area-weighted normal of nearby triangles facing the same way as the picked one."""
+    triangles = mesh.points[mesh.faces]
+    areas = np.linalg.norm(
+        np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]), axis=1
+    )
+    near = (np.linalg.norm(triangles.mean(axis=1) - anchor, axis=1) <= radius) & (
+        mesh.normals @ mesh.normals[face] > 0.5
+    )
+    near[face] = True
+    return unit((mesh.normals[near] * areas[near, None]).sum(axis=0))
 
 
 def extrude(shape, lower, upper, origin, u, v, normal):
@@ -302,6 +327,166 @@ def ray_thickness(mesh, origins, normal):
     return min(hits) if hits else None
 
 
+def subdivide(points, faces):
+    """Uniform midpoint subdivision. Shared edges split identically, so the
+    refined triangulation stays conforming without T-junctions."""
+    midpoints, extra = {}, []
+
+    def midpoint(a, b):
+        key = (min(a, b), max(a, b))
+        if key not in midpoints:
+            midpoints[key] = len(points) + len(extra)
+            extra.append((points[a] + points[b]) / 2)
+        return midpoints[key]
+
+    refined = []
+    for a, b, c in faces.tolist():
+        ab, bc, ca = midpoint(a, b), midpoint(b, c), midpoint(c, a)
+        refined.extend([(a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)])
+    return np.vstack([points, extra]), np.asarray(refined, dtype=int)
+
+
+def surface_triangulation(shape, max_edge):
+    """Conforming 2D triangulation of the glyphs with edges no longer than ``max_edge``."""
+    points, lookup, triangles = [], {}, []
+
+    def vertex(point):
+        key = (float(point[0]), float(point[1]))
+        if key not in lookup:
+            lookup[key] = len(points)
+            points.append(key)
+        return lookup[key]
+
+    for poly in polygons(shape):
+        poly = orient(segmentize(orient(poly, sign=1), max_edge), sign=1)
+        for triangle in constrained_delaunay_triangles(poly).geoms:
+            coords = list(orient(triangle, sign=1).exterior.coords)[:3]
+            triangles.append(tuple(vertex(point) for point in coords))
+    points = np.asarray(points, dtype=float)
+    faces = np.asarray(triangles, dtype=int)
+    for _ in range(MAX_REFINEMENT):
+        corners = points[faces]
+        if np.linalg.norm(corners - np.roll(corners, -1, axis=1), axis=2).max() <= max_edge:
+            break
+        if len(faces) * 4 > MAX_STAMP_TRIANGLES:
+            raise ModelError("The text is too large to follow this surface. Reduce its size.")
+        points, faces = subdivide(points, faces)
+    return points, faces
+
+
+def boundary_edges(faces):
+    """Directed boundary edges (interior on the left) of a counter-clockwise triangulation."""
+    directed = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    _, inverse, counts = np.unique(
+        np.sort(directed, axis=1), axis=0, return_inverse=True, return_counts=True
+    )
+    return directed[counts[inverse.ravel()] == 1]
+
+
+def project_points(mesh, starts, direction, length):
+    """First entry hit of each segment from ``starts`` along ``-direction``.
+
+    Returns surface points and normals; rays that miss, or first reach a surface
+    from inside the solid, are reported as missing.
+    """
+    hits = np.full((len(starts), 3), np.nan)
+    normals = np.full((len(starts), 3), np.nan)
+    for index, start in enumerate(starts):
+        end = start - direction * length
+        found = mesh.solid.ray_cast(tuple(start.tolist()), tuple(end.tolist()))
+        if found and np.dot(found[0].normal, direction) > 0:
+            hits[index] = found[0].position
+            normals[index] = found[0].normal
+    return hits, normals / np.linalg.norm(normals, axis=1)[:, None]
+
+
+def drape(shape, origin, u, v, normal, mesh, max_edge):
+    """Project a triangulated stamp onto the surface along ``-normal``."""
+    flat, faces = surface_triangulation(shape, max_edge)
+    radius = float(np.linalg.norm(flat, axis=1).max()) + EDGE_MARGIN
+    clearance = radius * 1.5 + 1
+    base = origin + flat[:, :1] * u + flat[:, 1:] * v
+    hits, normals = project_points(mesh, base + clearance * normal, normal, 2 * clearance)
+    if np.isnan(hits).any():
+        raise ModelError(
+            "Part of the stamp is off the surface or over an opening. Move it or reduce its size."
+        )
+    cosine = normals @ normal
+    slope = float(np.degrees(np.arccos(np.clip(cosine.min(), -1, 1))))
+    if slope > MAX_SLOPE:
+        raise ModelError(
+            f"The surface turns {slope:.0f}° under the stamp (limit {MAX_SLOPE}°); "
+            "it would wrap round an edge. Move it, rotate it or reduce its size."
+        )
+    heights = (hits - origin) @ normal
+    edges = np.unique(
+        np.sort(np.r_[faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], axis=1), axis=0
+    )
+    run = np.linalg.norm(flat[edges[:, 0]] - flat[edges[:, 1]], axis=1)
+    rise = np.abs(heights[edges[:, 0]] - heights[edges[:, 1]])
+    if (rise > run * math.tan(math.radians(MAX_SLOPE)) * 1.5 + 0.01).any():
+        raise ModelError(
+            "The stamp crosses a step, hole or edge in the surface. Move it or reduce its size."
+        )
+    # Chordal error: compare the surface under each triangle centre with the
+    # planar interpolation between its projected corners.
+    centres = flat[faces].mean(axis=1)
+    middle, _ = project_points(
+        mesh,
+        origin + centres[:, :1] * u + centres[:, 1:] * v + clearance * normal,
+        normal,
+        2 * clearance,
+    )
+    if np.isnan(middle).any():
+        raise ModelError(
+            "Part of the stamp is off the surface or over an opening. Move it or reduce its size."
+        )
+    sag = float(np.abs((middle - origin) @ normal - heights[faces].mean(axis=1)).max())
+    # A ring of rays around the glyphs finds nearby edges, holes and steps that
+    # the text itself avoids, matching the planar edge-clearance warning.
+    ring = np.asarray(
+        [
+            point
+            for poly in polygons(segmentize(shape.buffer(EDGE_MARGIN), 1.0))
+            for boundary in (poly.exterior, *poly.interiors)
+            for point in boundary.coords
+        ]
+    )
+    around, _ = project_points(
+        mesh,
+        origin + ring[:, :1] * u + ring[:, 1:] * v + clearance * normal,
+        normal,
+        2 * clearance,
+    )
+    near_edge = bool(np.isnan(around).any())
+    if not near_edge:
+        for start in range(0, len(ring), 64):
+            chunk = ring[start : start + 64]
+            distance = np.linalg.norm(chunk[:, None] - flat[None], axis=2)
+            nearest = distance.argmin(axis=1)
+            gap = distance[np.arange(len(chunk)), nearest]
+            step = np.abs((around[start : start + 64] - origin) @ normal - heights[nearest])
+            if (step > gap * math.tan(math.radians(MAX_SLOPE)) * 1.5 + 0.01).any():
+                near_edge = True
+                break
+    # Offsets are measured along the projection; dividing by the cosine keeps
+    # the depth perpendicular to the local surface roughly constant.
+    scale = 1 / np.maximum(cosine, math.cos(math.radians(MAX_SLOPE)))
+    return flat, faces, heights, scale, hits, sag, slope, near_edge
+
+
+def draped_prism(flat, faces, heights, scale, lower, upper, origin, u, v, normal):
+    base = origin + flat[:, :1] * u + flat[:, 1:] * v + heights[:, None] * normal
+    low = base + (lower * scale)[:, None] * normal
+    high = base + (upper * scale)[:, None] * normal
+    count = len(flat)
+    triangles = [(a, b, c) for a, b, c in (faces + count).tolist()]
+    triangles += [(a, c, b) for a, b, c in faces.tolist()]
+    for a, b in boundary_edges(faces).tolist():
+        triangles.extend([(a, b, b + count), (a, b + count, a + count)])
+    return Mesh(tuple(map(tuple, np.vstack([low, high]).tolist())), tuple(triangles)).validated()
+
+
 @dataclass(frozen=True)
 class CompiledStamp:
     mesh: Mesh
@@ -309,6 +494,8 @@ class CompiledStamp:
     marked_faces: tuple[int, ...]
     warnings: tuple[str, ...]
     thickness: float | None
+    surface: str = "planar"
+    max_slope: float = 0.0
 
 
 def compile_stamp(mesh: Mesh, stamp: Stamp) -> CompiledStamp:
@@ -339,52 +526,90 @@ def compile_stamp(mesh: Mesh, stamp: Stamp) -> CompiledStamp:
             for triangle in triangles[same_plane]
         ]
     )
-    if not surface.buffer(1e-6).covers(shape.envelope):
-        raise ModelError(
-            "The stamp crosses an edge, hole or curved surface. Move it or reduce its size."
-        )
-    samples = []
-    for poly in polygons(shape):
-        point = poly.representative_point()
-        samples.append(origin + point.x * u + point.y * v)
-        coords = list(poly.exterior.coords)
-        for x, y in coords[:: max(1, len(coords) // 8)]:
-            samples.append(origin + x * u + y * v)
-    thickness = ray_thickness(mesh, samples, normal)
     penetration = stamp.depth if stamp.operation == "recess" else OVERLAP
+    warnings = []
+    if stamp.height < 4:
+        warnings.append("Text is below the recommended 4 mm height; small strokes may not print.")
+    if surface.buffer(1e-6).covers(shape.envelope):
+        kind, slope = "planar", 0.0
+        samples = []
+        for poly in polygons(shape):
+            point = poly.representative_point()
+            samples.append(origin + point.x * u + point.y * v)
+            coords = list(poly.exterior.coords)
+            for x, y in coords[:: max(1, len(coords) // 8)]:
+                samples.append(origin + x * u + y * v)
+        if shape.envelope.distance(surface.boundary) < 2:
+            warnings.append("The stamp is within 2 mm of a face edge or hole.")
+        lower, upper = (
+            (-stamp.depth, OVERLAP) if stamp.operation == "recess" else (-OVERLAP, stamp.depth)
+        )
+        cutter = extrude(shape, lower, upper, origin, u, v, normal)
+        inside = extrude(shape, -penetration, -0.0001, origin, u, v, normal)
+    else:
+        kind = "curved"
+        radius = max(1.0, float(np.ptp(np.asarray(shape.envelope.exterior.coords), axis=0).max()))
+        normal = smoothed_normal(mesh, stamp.face, anchor, radius / 2)
+        origin, u, v, normal = surface_frame(mesh, stamp, normal)
+        max_edge = min(MAX_CURVED_EDGE, max(MIN_CURVED_EDGE, stamp.height / 12))
+        flat, faces, heights, scale, hits, sag, slope, near_edge = drape(
+            shape, origin, u, v, normal, mesh, max_edge
+        )
+        clearance = OVERLAP + sag
+        lower, upper = (
+            (-stamp.depth, clearance) if stamp.operation == "recess" else (-clearance, stamp.depth)
+        )
+        cutter = draped_prism(flat, faces, heights, scale, lower, upper, origin, u, v, normal)
+        # Below the chordal error band, the buried part of the stamp must be solid.
+        buried = -lower if stamp.operation == "recess" else clearance
+        inside = draped_prism(
+            flat,
+            faces,
+            heights,
+            scale,
+            -buried,
+            -min(sag + 0.0001, buried / 2),
+            origin,
+            u,
+            v,
+            normal,
+        )
+        boundary = np.unique(boundary_edges(faces)[:, 0])
+        samples = list(hits[boundary[:: max(1, len(boundary) // 48)]]) + list(
+            hits[faces[:: max(1, len(faces) // 16), 0]]
+        )
+        if near_edge:
+            warnings.append("The stamp is within 2 mm of an edge, step or hole.")
+        if slope > WARN_SLOPE:
+            warnings.append(
+                f"The surface turns {slope:.0f}° under the stamp; text there is stretched "
+                f"by up to {100 / math.cos(math.radians(slope)) - 100:.0f}%."
+            )
+    thickness = ray_thickness(mesh, samples, normal)
     if thickness is None or penetration >= thickness - 0.005:
         raise ModelError(
             "The stamp would cut through the sampled wall. Reduce its depth or choose another face."
         )
-    warnings = []
-    if stamp.height < 4:
-        warnings.append("Text is below the recommended 4 mm height; small strokes may not print.")
-    if shape.envelope.distance(surface.boundary) < 2:
-        warnings.append("The stamp is within 2 mm of a face edge or hole.")
     if thickness - penetration < 1:
         warnings.append("Less than 1 mm of wall remains at a sampled point.")
-    lower, upper = (
-        (-stamp.depth, OVERLAP) if stamp.operation == "recess" else (-OVERLAP, stamp.depth)
-    )
-    cutter = extrude(shape, lower, upper, origin, u, v, normal)
-    inside = extrude(shape, -penetration, -0.0001, origin, u, v, normal)
     escaped = inside.solid - mesh.solid
     if escaped.status() != Error.NoError:
         raise ModelError("The geometry kernel could not check the stamp's solid coverage.")
     if escaped.volume() > max(1e-7, inside.volume * 1e-7):
         raise ModelError("The stamp reaches a cavity or passes through the wall. Reduce its depth.")
-    result = mesh.solid - cutter.solid if stamp.operation == "recess" else mesh.solid + cutter.solid
+    tool = cutter.solid.as_original()
+    result = mesh.solid - tool if stamp.operation == "recess" else mesh.solid + tool
     marked = mesh_from_solid(result)
-    centers = marked.points[marked.faces].mean(axis=1) - origin
-    depths = centers @ normal
-    inside_glyph = contains_xy(shape.buffer(1e-6), centers @ u, centers @ v)
-    changed = (
-        inside_glyph
-        & ((depths < -1e-5) if stamp.operation == "recess" else (depths > 1e-5))
-        & (np.abs(depths) <= stamp.depth + 1e-5)
-    )
+    # Triangles whose provenance is the cutter are exactly the changed geometry,
+    # on flat and curved surfaces alike.
+    output = result.to_mesh64()
+    changed = []
+    for run, run_id in enumerate(output.run_original_id):
+        if run_id == tool.original_id():
+            start, stop = output.run_index[run] // 3, output.run_index[run + 1] // 3
+            changed.extend(range(int(start), int(stop)))
     return CompiledStamp(
-        cutter, marked, tuple(map(int, np.flatnonzero(changed))), tuple(warnings), thickness
+        cutter, marked, tuple(changed), tuple(warnings), thickness, kind, round(slope, 1)
     )
 
 

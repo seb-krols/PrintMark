@@ -2,13 +2,16 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from manifold3d import Manifold
 
 from basemark.model3d import (
     Mesh,
     ModelError,
     Stamp,
     compile_stamp,
+    mesh_from_solid,
     read_stl,
+    smoothed_normal,
     surface_frame,
     write_stl,
 )
@@ -91,7 +94,7 @@ def test_offsets_can_cross_triangles_but_not_face_edges():
     mesh = block()
     stamp = front_stamp(mesh, offset_u=5, offset_v=2)
     assert compile_stamp(mesh, stamp).mesh.volume > 0
-    with pytest.raises(ModelError, match="crosses an edge"):
+    with pytest.raises(ModelError, match="off the surface|crosses"):
         compile_stamp(mesh, replace(stamp, offset_u=30))
 
 
@@ -172,3 +175,121 @@ def test_boolean_containment_catches_small_cavity_between_thickness_samples():
     stamp = Stamp(mesh.fingerprint, face, (30, 0, 15), text="I")
     with pytest.raises(ModelError, match="cavity"):
         compile_stamp(mesh, stamp)
+
+
+def solid_mesh(solid):
+    return mesh_from_solid(solid)
+
+
+def facing(mesh, direction, near):
+    """Index and centre of the triangle facing ``direction`` closest to ``near``."""
+    centres = mesh.points[mesh.faces].mean(axis=1)
+    score = np.where(
+        mesh.normals @ np.asarray(direction, dtype=float) > 0.95,
+        np.linalg.norm(centres - np.asarray(near, dtype=float), axis=1),
+        np.inf,
+    )
+    face = int(np.argmin(score))
+    return face, tuple(map(float, centres[face]))
+
+
+def cylinder(radius=15, height=40, segments=96):
+    return solid_mesh(Manifold.cylinder(height, radius, radius, segments))
+
+
+@pytest.mark.parametrize("operation", ["recess", "raise"])
+def test_text_follows_a_cylinder_wall(operation):
+    mesh = cylinder()
+    face, anchor = facing(mesh, (0, -1, 0), (0, -15, 20))
+    stamp = Stamp(mesh.fingerprint, face, anchor, height=6, depth=0.6, operation=operation)
+    compiled = compile_stamp(mesh, stamp)
+    assert compiled.surface == "curved"
+    assert 20 < compiled.max_slope <= 45
+    assert any("stretched" in warning for warning in compiled.warnings)
+    assert compiled.mesh.validated() is compiled.mesh
+    change = compiled.result.volume - mesh.volume
+    assert (change < 0) if operation == "recess" else (change > 0)
+    # Every changed triangle stays within the stamp's depth band around the wall,
+    # instead of a flat cut that would leave the edges of the text shallow or deep.
+    marked = compiled.result.points[compiled.result.faces[list(compiled.marked_faces)]]
+    radii = np.linalg.norm(marked[..., :2], axis=2)
+    assert compiled.marked_faces
+    if operation == "recess":
+        assert radii.min() > 15 - 0.6 / np.cos(np.radians(45)) - 0.01
+        assert radii.max() < 15 + 0.05
+    else:
+        assert radii.max() < 15 + 0.6 / np.cos(np.radians(45)) + 0.05
+        assert radii.min() > 15 - 0.1
+
+
+def test_text_follows_a_sphere_and_a_slightly_uneven_flat_face():
+    sphere = solid_mesh(Manifold.sphere(20, 128))
+    face, anchor = facing(sphere, (0, -1, 0), (0, -20, 0))
+    compiled = compile_stamp(sphere, Stamp(sphere.fingerprint, face, anchor, height=5))
+    assert compiled.surface == "curved" and compiled.result.volume < sphere.volume
+
+    plate = solid_mesh(Manifold.cube((60, 40, 10)).refine(8))
+    points = np.array(plate.vertices)
+    top = points[:, 2] > 9.99
+    points[top, 2] += np.random.default_rng(1).uniform(-0.003, 0.003, top.sum())
+    uneven = Mesh(tuple(map(tuple, points.tolist())), plate.triangles).validated()
+    face, anchor = facing(uneven, (0, 0, 1), (30, 20, 10))
+    compiled = compile_stamp(uneven, Stamp(uneven.fingerprint, face, anchor, height=6))
+    assert compiled.surface == "curved"
+    assert compiled.max_slope < 1
+    assert not compiled.warnings
+
+
+def test_planar_faces_keep_the_exact_planar_stamp():
+    mesh = block()
+    compiled = compile_stamp(mesh, front_stamp(mesh))
+    assert compiled.surface == "planar" and compiled.max_slope == 0
+    marked = compiled.result.points[compiled.result.faces[list(compiled.marked_faces)]]
+    # Recess walls and floors lie between the face and the recess floor.
+    assert marked[..., 1].min() == pytest.approx(0) and marked[..., 1].max() <= 0.4 + 1e-9
+
+
+def test_curved_placements_refuse_wrapping_steps_holes_and_thin_walls():
+    small = cylinder(radius=12)
+    face, anchor = facing(small, (0, -1, 0), (0, -12, 20))
+    with pytest.raises(ModelError, match="turns"):
+        compile_stamp(small, Stamp(small.fingerprint, face, anchor, height=6))
+
+    step = solid_mesh(
+        Manifold.cube((60, 40, 10)) + Manifold.cube((30, 40, 3)).translate((30, 0, 10))
+    )
+    face, anchor = facing(step, (0, 0, 1), (25, 20, 10))
+    with pytest.raises(ModelError, match="step|off the surface"):
+        compile_stamp(step, Stamp(step.fingerprint, face, anchor, height=6, offset_u=8))
+
+    holed = solid_mesh(
+        (
+            Manifold.cube((60, 40, 10)) - Manifold.cylinder(20, 1, 1, 32).translate((30, 20, -5))
+        ).refine(2)
+    )
+    face, anchor = facing(holed, (0, 0, 1), (30, 20.5, 10))
+    beside = Stamp(holed.fingerprint, face, anchor, height=6)
+    # Here the hole falls between letters: allowed, but flagged as nearby.
+    assert any("2 mm" in warning for warning in compile_stamp(holed, beside).warnings)
+    across = replace(beside, text="MMM", offset_u=30 - anchor[0], offset_v=20 - anchor[1])
+    with pytest.raises(ModelError, match="opening|cavity|step"):
+        compile_stamp(holed, across)
+
+    tube = solid_mesh(
+        Manifold.cylinder(40, 15, 15, 96)
+        - Manifold.cylinder(42, 14.5, 14.5, 96).translate((0, 0, -1))
+    )
+    face, anchor = facing(tube, (0, -1, 0), (0, -15, 20))
+    with pytest.raises(ModelError, match="through"):
+        compile_stamp(tube, Stamp(tube.fingerprint, face, anchor, height=5, depth=0.8))
+
+
+def test_curved_stamp_normal_ignores_single_facet_tilt():
+    mesh = cylinder(segments=48)
+    face, anchor = facing(mesh, (0, -1, 0), (0, -15, 20))
+    stamp = Stamp(mesh.fingerprint, face, anchor, height=4)
+    normal = smoothed_normal(mesh, face, np.asarray(anchor), 3)
+    facet = mesh.normals[face]
+    radial = np.array([anchor[0], anchor[1], 0]) / np.hypot(anchor[0], anchor[1])
+    assert normal @ radial > facet @ radial - 1e-9
+    assert compile_stamp(mesh, stamp).surface == "curved"
