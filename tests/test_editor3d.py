@@ -241,3 +241,19 @@ def test_export_includes_pending_placements_on_other_objects(editor):
     assert set(restored.manifest["marks"]) == {"2", "3"}
     assert restored.manifest["marks"]["3"]["stamp"]["text"] == "PETG"
     assert editor.project.filename == "two-objects.3mf"
+
+
+def test_preview_reports_surface_and_fit_finds_largest_valid_text(editor):
+    payload = placement(editor)
+    preview = json.loads(request(editor, "api/preview", payload)[1])
+    assert preview["surface"] == "planar" and preview["max_slope"] == 0
+    status, data, _ = request(editor, "api/fit", payload)
+    assert status == 200
+    height = json.loads(data)["height"]
+    # The demo block's 40 mm wide front leaves room for a large label.
+    assert 6 < height <= 12
+    fitted = dict(payload, stamp=dict(payload["stamp"], height=height))
+    assert request(editor, "api/preview", fitted)[0] == 200
+    long = dict(payload, stamp=dict(payload["stamp"], text="W" * 80))
+    status, data, _ = request(editor, "api/fit", long)
+    assert status == 400 and "No text size fits" in json.loads(data)["error"]

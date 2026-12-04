@@ -9,6 +9,7 @@ from basemark.model3d import (
     ModelError,
     Stamp,
     compile_stamp,
+    fit_height,
     mesh_from_solid,
     read_stl,
     smoothed_normal,
@@ -293,3 +294,14 @@ def test_curved_stamp_normal_ignores_single_facet_tilt():
     radial = np.array([anchor[0], anchor[1], 0]) / np.hypot(anchor[0], anchor[1])
     assert normal @ radial > facet @ radial - 1e-9
     assert compile_stamp(mesh, stamp).surface == "curved"
+
+
+def test_fit_height_prefers_edge_clearance_and_reports_impossible_text():
+    mesh = block()
+    stamp = front_stamp(mesh)
+    height = fit_height(mesh, stamp)
+    assert 6 < height <= 12
+    compiled = compile_stamp(mesh, replace(stamp, height=height))
+    assert not any("2 mm" in warning for warning in compiled.warnings)
+    with pytest.raises(ModelError, match="No text size fits"):
+        fit_height(mesh, replace(stamp, text="W" * 80))

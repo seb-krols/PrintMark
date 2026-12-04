@@ -1,5 +1,17 @@
 # Changes
 
+## Unreleased — 3D surfaces
+
+- Stamps now work on curved and uneven 3D surfaces, not just exactly flat faces. Text is
+  projected onto the solid along the smoothed surface normal; depth follows the surface.
+  Wrapping past 45°, overhanging text, steps and holes are refused; stretch above 20° and
+  nearby edges warn. Flat faces keep the exact planar stamp (#1, #3).
+- Orange changed-geometry highlight uses Boolean provenance, correct on any surface (#2).
+- The editor reports flat versus curved placement and the maximum surface slope (#4).
+- **Fit** finds the largest valid text height at the current position (`api/fit`) (#5).
+- Undo/redo (Ctrl+Z, Ctrl+Shift+Z/Ctrl+Y), arrow-key nudging and `[`/`]` rotation (#6).
+- Faster mesh validation (vectorised edge check).
+
 ## 0.10.0a1 — Orca 3D preview (2026-11-28)
 
 - Atomic local recovery snapshots keep valid placements, including work not yet exported.

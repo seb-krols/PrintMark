@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import struct
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import cached_property
 
 import numpy as np
@@ -26,6 +26,7 @@ OVERLAP = 0.02
 # round an edge) and flagged as stretched beyond WARN_SLOPE.
 MAX_SLOPE = 45
 WARN_SLOPE = 20
+FIT_SLOPE = 30
 EDGE_MARGIN = 2
 MIN_CURVED_EDGE = 0.3
 MAX_CURVED_EDGE = 1.5
@@ -611,6 +612,40 @@ def compile_stamp(mesh: Mesh, stamp: Stamp) -> CompiledStamp:
     return CompiledStamp(
         cutter, marked, tuple(changed), tuple(warnings), thickness, kind, round(slope, 1)
     )
+
+
+def fit_height(mesh: Mesh, stamp: Stamp, maximum: float = 12, minimum: float = 1) -> float:
+    """Largest text height, to 0.1 mm, that is valid at this placement.
+
+    Heights that keep the 2 mm edge clearance and at most FIT_SLOPE of surface
+    curvature under the text are preferred; otherwise the
+    largest valid height is returned. Validity is not strictly monotonic, so
+    this is a bounded bisection, not a proof that no larger size fits.
+    """
+    if not 0.1 <= minimum < maximum <= 100:
+        raise ModelError("Choose a text size range from 0.1 to 100 mm.")
+
+    def check(height, clear):
+        try:
+            compiled = compile_stamp(mesh, replace(stamp, height=height))
+        except ModelError:
+            return False
+        return not clear or (
+            compiled.max_slope <= FIT_SLOPE
+            and not any("2 mm" in warning for warning in compiled.warnings)
+        )
+
+    for clear in (True, False):
+        if check(maximum, clear):
+            return maximum
+        if not check(minimum, clear):
+            continue
+        low, high = minimum, maximum
+        while high - low > 0.1:
+            middle = round((low + high) / 2, 2)
+            low, high = (middle, high) if check(middle, clear) else (low, middle)
+        return math.floor(low * 10) / 10
+    raise ModelError("No text size fits at this position. Move the stamp or shorten the text.")
 
 
 def mesh_from_solid(solid):

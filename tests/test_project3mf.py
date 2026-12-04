@@ -6,7 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 import pytest
-from test_model3d import block
+from test_model3d import block, cylinder, facing
 
 from basemark.model3d import ModelError, Stamp
 from basemark.project3mf import (
@@ -190,3 +190,23 @@ def test_ambiguous_or_future_project_contracts_are_refused(change):
     entries.update({ROOT_MODEL: xml_bytes(root), CONFIG: xml_bytes(config)})
     with pytest.raises(ModelError):
         Project.load(packed(entries), "ambiguous.3mf")
+
+
+@pytest.mark.parametrize("operation", ["recess", "raise"])
+def test_curved_stamp_exports_as_native_part_and_reopens_editable(operation):
+    project = Project.from_mesh(cylinder(), "bottle.stl")
+    obj = project.objects[0]
+    face, anchor = facing(obj.mesh, (0, -1, 0), obj.mesh.points.mean(axis=0) + (0, -15, 0))
+    stamp = Stamp(obj.mesh.fingerprint, face, anchor, height=5, operation=operation)
+    data, compiled = project.export(obj.id, stamp)
+    assert compiled.surface == "curved"
+    reopened = Project.load(data, "bottle.3mf")
+    assert reopened.objects[0].mesh.fingerprint == obj.mesh.fingerprint
+    assert Stamp.from_dict(reopened.manifest["marks"][obj.id]["stamp"]) == replace(
+        stamp, anchor=list(stamp.anchor)
+    )
+    expected = "negative_part" if operation == "recess" else "normal_part"
+    assert reopened.config.find(f".//part[@subtype='{expected}']") is not None
+    # Re-exporting replaces the generated part instead of stacking another cutter.
+    again, _ = reopened.export(obj.id, replace(stamp, text="(ABS)"))
+    assert len(Project.load(again, "bottle.3mf").config.findall(".//part")) == 2

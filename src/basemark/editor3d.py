@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlsplit
 from . import __version__
 from .config import config_dir
 from .drafts import DraftStore, scene
-from .model3d import Mesh, ModelError, Stamp, compile_stamp
+from .model3d import Mesh, ModelError, Stamp, compile_stamp, fit_height
 from .project3mf import MAX_PACKAGE, Project
 
 ASSETS = Path(__file__).parent / "assets" / "editor3d"
@@ -174,7 +174,7 @@ class EditorHandler(BaseHTTPRequestHandler):
                     self.server.drafts = DraftStore(self.server.drafts.directory)
                     self.respond(200, self.server.scene())
                     return
-                if route not in {"api/preview", "api/export"}:
+                if route not in {"api/preview", "api/export", "api/fit"}:
                     self.respond(404, {"error": "Editor action not found."})
                     return
                 project = self.server.project
@@ -185,7 +185,9 @@ class EditorHandler(BaseHTTPRequestHandler):
                     raise ModelError("The placement request has an incompatible format.")
                 obj = project.object(request["object_id"])
                 stamp = Stamp.from_dict(request["stamp"])
-                if route == "api/preview":
+                if route == "api/fit":
+                    self.respond(200, {"height": fit_height(obj.mesh, stamp)})
+                elif route == "api/preview":
                     compiled = compile_stamp(obj.mesh, stamp)
                     self.server.pending[obj.id] = stamp.to_json()
                     recovery_error = self.server.checkpoint()
@@ -197,6 +199,8 @@ class EditorHandler(BaseHTTPRequestHandler):
                             "marked_faces": compiled.marked_faces,
                             "warnings": compiled.warnings,
                             "thickness": compiled.thickness,
+                            "surface": compiled.surface,
+                            "max_slope": compiled.max_slope,
                             "recovery_error": recovery_error,
                         },
                     )

@@ -13,6 +13,10 @@ routine Windows use:
 2. Recess and raise `(PLA)` on a vertical side; vary height/depth/rotation/offsets. Pass:
    Boolean preview agrees with the geometry imported into Orca, and invalid coverage/depth
    blocks export while size/margin warnings can be accepted.
+   Also stamp the side of a cylinder/bottle and a filleted edge. Pass: the status reads
+   "follows a curved surface" with its slope, orange text follows the wall, Fit gives a
+   sensible size, and text that would wrap past 45° or over a step is refused. Arrow keys,
+   `[`/`]` and Ctrl+Z work in the browser.
 3. Export/reopen in Orca 2.5.2 and compare with an unmarked control. Pass: stamp is a native
    negative/normal part and Orca regenerates walls around it. Repeat on actual shop projects
    with external meshes, painting, modifiers, multiple plates and chosen profiles. Inspect

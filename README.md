@@ -11,8 +11,9 @@ BaseMark is the application.
 
 ## 3D marking preview: OrcaSlicer
 
-A new local editor places recessed or raised material text on planar model faces, including
-vertical sides, **before slicing**. It shows a Boolean solid preview and exports native
+A new local editor places recessed or raised material text on 3D model surfaces **before
+slicing**: flat, vertical and inclined faces, and curved surfaces such as cylinders, domes
+and fillets, where the text is projected onto the surface. It shows a Boolean solid preview and exports native
 Orca parts in a new 3MF project. The source stays unchanged.
 
 ```bash
@@ -25,7 +26,7 @@ This is the 0.10.0a1 preview, branching from 0.4; the separate 0.9.x legacy work
 included. Source and portable build recipes include the 3D editor with local draft recovery.
 Native Windows/macOS 3D builds remain unqualified. Read the [3D editor guide](docs/3d-editor.md) for supported project types,
 text-editing persistence limits, real-slicer checks and the path to a distributable product.
-Curved wrapping and physical print qualification remain future work.
+Physical print qualification remains future work.
 
 ![Placement window: every part on the plate gets a stamp, shown as read from below](docs/images/placement.png)
 

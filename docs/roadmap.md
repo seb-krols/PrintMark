@@ -5,10 +5,10 @@
 Owner direction, 2026-11-27: default to material-only `(PLA)` stamps, let shop managers
 accept height/margin warnings, and prioritize output quality, customization and resilience
 over ease of implementation for 3D placement. The original G-code hook remains Prusa-only.
-The [3D companion prototype](3d-editor.md) now implements planar placement, Boolean solid
+The [3D companion prototype](3d-editor.md) now implements planar and curved placement, Boolean solid
 validation/preview, and native Orca 3MF volume export, verified with Orca 2.5.0.
 Atomic local draft recovery and portable 3D packaging are now implemented.
-Remaining integration work below is planned; curved surfaces and shop qualification are pending.
+Remaining integration work below is planned; arc-length wrapping and shop qualification are pending.
 This supersedes the earlier brief's exclusion of Orca research and 3D marking, without
 loosening the existing G-code interpreter. The 3D path adds a separate solid-geometry kernel.
 
@@ -171,6 +171,7 @@ institutional ownership questions should be settled by the owner before public b
    licensing subsystem, before replacing any existing release.
 2. Preserve editable text through Orca native saves; local recovery is implemented but
    does not solve native model editing or merge changes from Orca.
-3. Add curved placement with measurable distortion and wall-containment limits.
+3. Curved placement by projection is done (slope limits, containment, chordal error);
+   add arc-length wrapping for cylinders and print curved coupons.
 4. Bind text to actual per-volume filament assignments and qualify material changes.
 5. Test native Windows/macOS packages and physical raised/recessed coupons before shop use.

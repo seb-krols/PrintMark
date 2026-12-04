@@ -1,8 +1,8 @@
 # PrintMark 3D: OrcaSlicer companion preview
 
 This is a working **prototype**, separate from the existing PrusaSlicer underside hook.
-It adds raised or recessed text to planar faces before slicing, including vertical and
-inclined faces. OrcaSlicer generates the walls, infill, supports and printer instructions.
+It adds raised or recessed text to 3D model surfaces before slicing: flat faces (vertical,
+inclined, underside) and curved or uneven surfaces such as cylinders, domes and fillets. OrcaSlicer generates the walls, infill, supports and printer instructions.
 It has not been qualified on physical prints. The portable build recipe includes the 3D
 command; native Windows/macOS builds still need testing. This 0.10.0a1 preview branches
 from 0.4 and does not incorporate the separate 0.9.x legacy releases.
@@ -23,9 +23,13 @@ service is needed. It requires WebGL 2. Ctrl+C in the terminal stops it. `--no-b
 prints the address without opening it; `--port 8787` selects a fixed port.
 
 1. Open an STL or an **unsliced Orca 3MF project**. STL coordinates are interpreted as mm.
-2. Click a flat face to place the stamp. Drag to orbit, scroll to zoom, or use Fit view.
+2. Click the model to place the stamp. Drag to orbit, scroll to zoom, or use Fit view.
+   Arrow keys nudge the stamp 0.5 mm (Shift: 5 mm), `[`/`]` rotate it 5°, and
+   Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) undo and redo placement changes.
 3. Check the material against the actual slicer filament assignment. Change the text,
-   height, recess/raise operation, depth, in-plane offsets and rotation.
+   height, recess/raise operation, depth, in-plane offsets and rotation. **Fit** finds the
+   largest text height (up to 12 mm) that is valid here, preferring sizes with 2 mm edge
+   clearance and no more than 30° of surface slope under the text.
 4. Review the Boolean solid preview. Orange highlights the changed geometry. Small text,
    edge clearance and thin remaining walls produce warnings; invalid coverage blocks export.
 5. Export a marked **Orca 3MF**. Open it in Orca, select/verify the printer, filament and
@@ -85,6 +89,12 @@ automatic ID reservation/auditing needs a dedicated pre-slice transaction design
 ## Supported boundaries
 
 - Flat exterior, underside, vertical and inclined planar faces; recessed and raised text.
+- Curved and uneven surfaces (cylinders, spheres, fillets, re-meshed "flat" faces). The
+  text is projected onto the surface along the smoothed normal at the clicked point; its
+  depth follows the surface. The editor reports **flat face** or **follows a curved
+  surface** with the maximum slope. Above 20° the text is noticeably stretched (warning);
+  above 45° it would wrap round an edge and is refused. Text that hangs off the model,
+  or crosses a step, hole or sharp edge, is refused; nearby edges within 2 mm warn.
 - Bundled Lato Bold vector outlines, printable ASCII, 1–80 characters. Font size is cap
   height. Letter counters are retained; there is no image/raster conversion.
 - A closed, consistently oriented STL or an Orca-style millimetre project with native
@@ -97,7 +107,8 @@ automatic ID reservation/auditing needs a dedicated pre-slice transaction design
 - Rotated, scaled and mirrored build transforms are handled in world millimetres, then
   cutter geometry is mapped back into the object's local frame.
 
-Currently refused: curved-surface wrapping, shared instances (make individual objects in
+Currently refused: true arc-length wrapping round a cylinder (text is projected, so it
+stretches towards the sides), shared instances (make individual objects in
 Orca first), existing third-party negative volumes, unsupported required 3MF extensions,
 non-mm projects, open/non-manifold meshes, and sliced projects containing cached G-code.
 Prusa projects need a separate adapter; **do not treat the Orca 3MF output as Prusa-qualified**.
@@ -128,7 +139,15 @@ command execution endpoint, cloud account or licensing service is introduced.
 Closed text prisms use constrained triangulation, including holes. Manifold performs
 Boolean operations in double precision. The recessed volume below the surface must lie
 inside the original solid, apart from a numerical tolerance; this detects cavities between
-sample rays. A small overlap avoids coplanar Boolean seams. The preview is a computed solid;
+sample rays. A small overlap avoids coplanar Boolean seams.
+
+On non-planar surfaces the glyph triangulation is refined to 0.3–1.5 mm edges and every
+vertex is ray-cast onto the solid (Manifold's BVH). The draped prism's top follows the
+surface, and its floor sits `depth / cos(slope)` below it along the projection, so depth
+measured perpendicular to the surface stays roughly constant. The chordal error is measured
+by casting extra rays at triangle centres; it widens the overlap and the containment band
+so no skin is left and concave surfaces are not falsely refused. Changed geometry is
+highlighted from Boolean provenance, not a depth heuristic. The preview is a computed solid;
 the export retains editable native volume operands so Orca can generate its own toolpaths.
 
 A project export upserts an owned volume with a versioned definition and fingerprints. It
@@ -182,8 +201,8 @@ are not part of this prototype.
    actual shop files, not just synthetic archives.
 2. Add per-volume filament binding, shared-instance semantics and other negative volumes.
    Add the Prusa 3MF adapter through the same core. Keep profile/version compatibility explicit.
-3. Implement curved projection with curvature/distortion limits, solid containment and
-   geometric error bounds; do not approximate it by placing flat text through a cylinder.
+3. Curved projection is implemented with slope/distortion limits, solid containment and
+   measured chordal error. Add arc-length wrapping for cylinders and qualify curved prints.
 4. Print planar/vertical/inclined samples for recessed/raised text across nozzle/layer/material
    combinations. Measure readable stroke sizes, support contact, remaining walls and errors.
 5. Build signed, tested Windows/macOS/Linux installers. Run clean-machine and offline

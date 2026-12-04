@@ -32,6 +32,7 @@ scene.add(grid);
 const models = new THREE.Group();
 scene.add(models);
 let stampMesh = null, project = null, active = null, placement = null, revision = 0, timer;
+let undoStack = [], redoStack = [], lastState = null;
 const fields = ['text', 'height', 'depth', 'angle', 'offset_u', 'offset_v', 'operation'];
 const raycaster = new THREE.Raycaster();
 
@@ -74,7 +75,13 @@ function currentStamp() {
   return result;
 }
 async function preview(expectedRevision) {
-  if (!placement || !active) return;
+  if (!placement || !active) {
+    disposeStamp(); $('warnings').replaceChildren(); $('thickness').textContent = '';
+    $('status').parentElement.classList.remove('error');
+    $('status').textContent = 'Choose a surface to begin';
+    $('selection').textContent = 'Click a surface on the model.'; $('selection').classList.remove('ready');
+    return;
+  }
   try {
     const stamp = currentStamp();
     const response = await api('preview', { object_id: active.id, stamp });
@@ -101,7 +108,8 @@ async function preview(expectedRevision) {
     $('warnings').replaceChildren(...[...result.warnings, ...(result.recovery_error ? [result.recovery_error] : [])].map(text => {
       const item = document.createElement('li'); item.textContent = text; return item;
     }));
-    $('thickness').textContent = `Sampled wall thickness: ${result.thickness.toFixed(2)} mm`;
+    $('thickness').textContent = `Sampled wall thickness: ${result.thickness.toFixed(2)} mm · ` +
+      (result.surface === 'curved' ? `follows a curved surface (up to ${result.max_slope}° slope)` : 'flat face');
     $('export').disabled = false;
     $('export').textContent = result.warnings.length ? 'Export with warnings' : 'Export marked 3MF';
     $('save-placement').disabled = false;
@@ -109,9 +117,34 @@ async function preview(expectedRevision) {
     if (expectedRevision === revision) { disposeStamp(); error(err.message); }
   }
 }
+function editorState() {
+  return JSON.stringify({ placement, values: fields.map(name => $(name).value) });
+}
+function applyState(state) {
+  const data = JSON.parse(state);
+  placement = data.placement;
+  fields.forEach((name, i) => { $(name).value = data.values[i]; });
+  lastState = state;
+  schedulePreview();
+}
+function resetHistory() { undoStack = []; redoStack = []; lastState = editorState(); }
+function undo() {
+  if (!undoStack.length) return;
+  redoStack.push(editorState()); applyState(undoStack.pop());
+}
+function redo() {
+  if (!redoStack.length) return;
+  undoStack.push(editorState()); applyState(redoStack.pop());
+}
 function schedulePreview() {
+  const state = editorState();
+  if (lastState !== null && state !== lastState) {
+    undoStack.push(lastState); redoStack = [];
+    if (undoStack.length > 200) undoStack.shift();
+  }
+  lastState = state;
   revision++; clearTimeout(timer);
-  $('export').disabled = true; $('save-placement').disabled = true;
+  $('export').disabled = true; $('save-placement').disabled = true; $('fit-size').disabled = !placement;
   if (placement) $('status').textContent = 'Checking placement…';
   timer = setTimeout(() => preview(revision), 180);
 }
@@ -131,12 +164,14 @@ function selectObject(id, restore = true) {
   $('object').value = id;
   placement = null; disposeStamp(); revision++;
   $('export').disabled = true; $('save-placement').disabled = true;
-  $('selection').textContent = 'Select a flat face on the model.';
+  $('selection').textContent = 'Click a surface on the model.';
   $('selection').classList.remove('ready');
   $('status').textContent = 'Choose a surface to begin';
   $('status').parentElement.classList.remove('error');
   $('warnings').replaceChildren(); $('thickness').textContent = '';
   for (const mesh of models.children) mesh.material.color.set(mesh.userData.id === id ? '#8ca5ad' : '#c4d0d5');
+  $('fit-size').disabled = true;
+  resetHistory();
   if (restore && project.marks?.[id]) {
     const saved = project.marks[id].stamp;
     if (saved.mesh_hash !== active.fingerprint) { error('Model coordinates changed. Select the surface again.'); return; }
@@ -144,6 +179,7 @@ function selectObject(id, restore = true) {
     for (const name of fields) $(name).value = saved[name];
     $('selection').textContent = 'Saved surface placement restored';
     $('selection').classList.add('ready');
+    lastState = editorState();
     schedulePreview();
   }
 }
@@ -196,6 +232,34 @@ $('material').addEventListener('input', () => { $('text').value = `(${$('materia
 $('object').addEventListener('change', event => selectObject(event.target.value));
 $('rotate').addEventListener('click', () => { $('angle').value = (Number($('angle').value)+90)%360; schedulePreview(); });
 $('fit').addEventListener('click', fitView);
+$('fit-size').addEventListener('click', async () => {
+  if (!placement || !active) return;
+  $('fit-size').disabled = true;
+  $('status').textContent = 'Finding the largest text that fits…';
+  try {
+    const { height } = await (await api('fit', { object_id: active.id, stamp: currentStamp() })).json();
+    $('height').value = height; schedulePreview();
+  } catch (err) { error(err.message); $('fit-size').disabled = false; }
+});
+function nudge(name, step) {
+  if (!placement) return;
+  $(name).value = Math.round((Number($(name).value) + step) * 100) / 100; schedulePreview();
+}
+addEventListener('keydown', event => {
+  const typing = ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName);
+  const key = event.key.toLowerCase();
+  if ((event.ctrlKey || event.metaKey) && (key === 'z' || key === 'y')) {
+    if (typing && event.target.type !== 'number' && event.target.tagName !== 'SELECT') return; // keep native text undo
+    event.preventDefault();
+    if (key === 'y' || event.shiftKey) redo(); else undo();
+    return;
+  }
+  if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+  const step = event.shiftKey ? 5 : .5;
+  const moves = { ArrowLeft: ['offset_u', -step], ArrowRight: ['offset_u', step],
+    ArrowDown: ['offset_v', -step], ArrowUp: ['offset_v', step], '[': ['angle', -5], ']': ['angle', 5] };
+  if (moves[event.key]) { event.preventDefault(); nudge(...moves[event.key]); }
+});
 $('recover').addEventListener('click', async () => {
   revision++; clearTimeout(timer); $('export').disabled = true;
   try { loadScene(await (await api('recover', {})).json()); }
