@@ -11,7 +11,10 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 from basemark import __version__
 from basemark.editor3d import demo_project
@@ -19,6 +22,69 @@ from basemark.model3d import Stamp
 from basemark.project3mf import Project
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def verify_editor_http(editor, temp, placement):
+    with (
+        subprocess.Popen(
+            [str(editor), "--demo", "--no-browser", "--recovery-dir", str(temp / "drafts")],
+            cwd=temp,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as process,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        try:
+            line = pool.submit(process.stdout.readline).result(timeout=25)
+            url = line.removeprefix("PrintMark 3D: ").strip()
+            if urlsplit(url).hostname != "127.0.0.1":
+                raise RuntimeError("The packaged editor did not start on loopback.")
+
+            def get(path):
+                with urlopen(url + path, timeout=20) as response:
+                    return response.read()
+
+            for asset in (
+                "",
+                "editor.js",
+                "editor-api.js",
+                "editor-form.js",
+                "editor-state.js",
+                "editor-viewport.js",
+                "style.css",
+                "vendor/three.module.min.js",
+                "vendor/three.core.min.js",
+                "vendor/OrbitControls.js",
+                "vendor/THREE-LICENSE.txt",
+                "licenses",
+            ):
+                if not get(asset):
+                    raise RuntimeError(f"Packaged editor asset is empty: {asset}")
+
+            state = json.loads(get("api/scene"))
+
+            def post(path, values):
+                version = {key: state[key] for key in ("generation", "revision")}
+                request = Request(url + "api/" + path, json.dumps(values | version).encode())
+                with urlopen(request, timeout=25) as response:
+                    return response.read()
+
+            response = json.loads(post("preview", placement))
+            if response["result_version"] != 2 or not response["result"]["triangles"]:
+                raise RuntimeError("The packaged font or Boolean preview did not load.")
+            state = json.loads(post("edit", {"ticket": response["ticket"]}))
+            intent = {
+                oid: {key: mark[key] for key in ("action", "stamp")}
+                for oid, mark in state["working"].items()
+            }
+            post("review", {"intent": intent})
+            master = Project.load(post("export", {}), "packaged-master.3mf")
+            if master.manifest["marks"][placement["object_id"]]["stamp"] != placement["stamp"]:
+                raise RuntimeError("Packaged HTTP export did not preserve the editable placement.")
+        finally:
+            process.terminate()
+            process.wait(timeout=10)
 
 
 def main(platform: str):
@@ -46,6 +112,8 @@ def main(platform: str):
                 }
             )
         )
+        placement_data = json.loads(placement.read_text())
+        verify_editor_http(editor, temp, placement_data)
         marked = temp / "marked.3mf"
         subprocess.run(
             [
@@ -115,7 +183,21 @@ def main(platform: str):
     if os.name == "nt" and not (app / "basemark-desktop.exe").is_file():
         raise RuntimeError("Windows package requires the desktop settings launcher")
     files += sorted(p for p in (ROOT / "docs").rglob("*") if p.is_file())
+    packages = ("shapely", "numpy", "fonttools", "tomli-w", "filelock", "pyinstaller", "manifold3d")
+    commit = os.environ.get("PRINTMARK_BUILD_COMMIT")
+    if not commit:
+        result = subprocess.run(
+            ["git", "rev-parse", "--verify", "HEAD"], cwd=ROOT, capture_output=True, text=True
+        )
+        commit = result.stdout.strip() if result.returncode == 0 else "source archive"
+    build_details = {
+        "version": __version__,
+        "commit": commit,
+        "python": sys.version,
+        "dependencies": {package: importlib.metadata.version(package) for package in packages},
+    }
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+        bundle.writestr("build-details.json", json.dumps(build_details, indent=2))
         # Executables and _internal/ sit at the archive root, beside the documentation.
         for path in sorted(p for p in app.rglob("*") if p.is_file()):
             info = zipfile.ZipInfo.from_file(path, path.relative_to(app).as_posix())
@@ -123,15 +205,7 @@ def main(platform: str):
             bundle.writestr(info, path.read_bytes())
         for path in files:
             bundle.write(path, path.relative_to(ROOT).as_posix())
-        for package in (
-            "shapely",
-            "numpy",
-            "fonttools",
-            "tomli-w",
-            "filelock",
-            "pyinstaller",
-            "manifold3d",
-        ):
+        for package in packages:
             dist = importlib.metadata.distribution(package)
             for entry in dist.files or []:
                 if any(word in entry.name.lower() for word in ("license", "copying", "notice")):

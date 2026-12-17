@@ -145,7 +145,7 @@ def test_settings_opens_with_missing_pending_target(root, tmp_path):
             tmp_path / "gone.gcode",
             b"before",
             b"after",
-            dict.fromkeys(LOG_FIELDS, ""),
+            dict.fromkeys(LOG_FIELDS, "") | {"id": "001", "transaction": "interrupted"},
             tmp_path / "log.csv",
         )
     before = path.read_bytes()
@@ -286,3 +286,126 @@ def test_missing_display_never_implicitly_accepts_advisories(monkeypatch):
     monkeypatch.setattr(tk, "Tk", unavailable)
     with pytest.raises(SafeSkip, match="manager review"):
         real_choose_placement(None, [], [], Settings(), "PLA", "001")
+
+
+def test_settings_save_refreshes_counter_advanced_since_open(root, tmp_path):
+    from basemark.counter import Counter
+    from basemark.settings_ui import SettingsWindow
+
+    config = tmp_path / "config.toml"
+    app = SettingsWindow(root, config)
+    with Counter(tmp_path / "counter.json") as counter:
+        counter.reset(7)
+    app.values["mode"].set("auto")
+    app.save()
+    assert load_settings(config).mode == "auto"
+    assert app.values["counter_next"].get() == "7"
+
+
+def test_failed_settings_write_leaves_counter_and_config_untouched(root, tmp_path, monkeypatch):
+    import basemark.settings_ui as settings_ui
+    from basemark.counter import Counter
+
+    config = tmp_path / "config.toml"
+    config.write_text('mode = "interactive"\n')
+    path = tmp_path / "counter.json"
+    with Counter(path) as counter:
+        counter.reset(7)
+    before = config.read_bytes(), path.read_bytes()
+    reports = []
+    monkeypatch.setattr(
+        settings_ui.messagebox, "showerror", lambda *args, **kw: reports.append(args)
+    )
+
+    def fail(*_args):
+        raise OSError("test disk full")
+
+    monkeypatch.setattr(settings_ui, "save_settings", fail)
+    app = settings_ui.SettingsWindow(root, config)
+    app.values["mode"].set("auto")
+    app.save()
+    assert reports and "disk full" in reports[0][1]
+    assert (config.read_bytes(), path.read_bytes()) == before
+
+
+def test_unreadable_settings_repair_preserves_original_backup(root, tmp_path, monkeypatch):
+    import basemark.settings_ui as settings_ui
+
+    config = tmp_path / "config.toml"
+    invalid = b"[incomplete"
+    config.write_bytes(invalid)
+    backup = tmp_path / "config.backup.toml"
+    repair = tmp_path / "valid.toml"
+    repair.write_text('mode = "auto"\n')
+    app = settings_ui.SettingsWindow(root, config)
+    assert not hasattr(app, "values")
+    assert config.read_bytes() == invalid
+    monkeypatch.setattr(settings_ui.filedialog, "askopenfilename", lambda **_: str(repair))
+    monkeypatch.setattr(settings_ui.filedialog, "asksaveasfilename", lambda **_: str(backup))
+    monkeypatch.setattr(settings_ui.messagebox, "askyesno", lambda *_, **__: True)
+    app.repair()
+    assert backup.read_bytes() == invalid
+    assert config.read_bytes() == repair.read_bytes()
+    assert app.values["mode"].get() == "auto"
+
+
+def test_underside_focus_and_dirty_stamps_on_crowded_plate(root):
+    from shapely import union_all
+    from shapely.geometry import box
+
+    from basemark.config import Settings
+    from basemark.placement import Placement
+    from basemark.popup import PlacementWindow
+
+    root.tk.call("tk", "scaling", 1.5)
+    islands = [box(30 * i, 0, 30 * i + 26, 24) for i in range(24)]
+    stamps = [Placement("B8", 4, 30 * i + 13, 12) for i in range(24)]
+    app = PlacementWindow(root, union_all(islands), islands, stamps, Settings(), "PETG", "001")
+    root.update()
+    app.canvas.focus_force()
+    root.update()
+    assert root.focus_get() == app.canvas
+    app.canvas.event_generate("<Tab>")
+    root.update()
+    assert root.focus_get() != app.canvas
+    app.canvas.focus_force()
+    app.canvas.event_generate("<Control-Tab>")
+    root.update()
+    assert app.selected == 1
+    retained = app.canvas.find_withtag("stamp-0")
+    moved = app.canvas.find_withtag("stamp-1")
+    app.nudge(0.5, 0)
+    assert retained and retained == app.canvas.find_withtag("stamp-0")
+    assert moved and moved != app.canvas.find_withtag("stamp-1")
+    app.skip()
+    assert app.result is None
+
+
+def test_asymmetric_label_and_counter_outlines_match_svg(root):
+    import re
+    import xml.etree.ElementTree as ET
+
+    from shapely.geometry import box
+
+    from basemark.config import Settings
+    from basemark.placement import Placement
+    from basemark.popup import PlacementWindow
+    from basemark.preview import svg_preview
+
+    surface = box(0, 0, 55, 22)
+    placements = [Placement("B80", 6, 22, 10)]
+    app = PlacementWindow(root, surface, [surface], placements, Settings(), "PETG", "001")
+    root.update()
+    svg = ET.fromstring(svg_preview(surface, surface, placements))
+    polygon = svg.find(".//{http://www.w3.org/2000/svg}path[@fill='#137d6b']")
+    pairs = {
+        (float(x), float(y)) for x, y in re.findall(r"(-?\d+\.\d+),(-?\d+\.\d+)", polygon.get("d"))
+    }
+    canvas_matches = set()
+    for item in app.canvas.find_withtag("stamp-0"):
+        points = app.canvas.coords(item)
+        for x, y in zip(points[::2], points[1::2], strict=True):
+            wx, wy = app.world(x, y)
+            canvas_matches.add((round(-wx, 4), round(-wy, 4)))
+    assert len(app.canvas.find_withtag("stamp-0")) > 3  # outer glyphs and their counters
+    assert canvas_matches == pairs

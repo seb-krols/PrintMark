@@ -210,3 +210,223 @@ def test_curved_stamp_exports_as_native_part_and_reopens_editable(operation):
     # Re-exporting replaces the generated part instead of stacking another cutter.
     again, _ = reopened.export(obj.id, replace(stamp, text="(ABS)"))
     assert len(Project.load(again, "bottle.3mf").config.findall(".//part")) == 2
+
+
+def test_raised_underside_rejects_new_penetration_below_plate():
+    project = Project.from_mesh(block())
+    obj = project.objects[0]
+    stamp = Stamp(obj.mesh.fingerprint, 0, (40, 30, 0), operation="raise")
+    with pytest.raises(ModelError, match="0.400 mm below"):
+        project.export(obj.id, stamp)
+    recessed = Stamp(obj.mesh.fingerprint, 0, (40, 30, 0))
+    data, _ = project.export(obj.id, recessed)
+    assert Project.load(data, "recessed.3mf").manifest["marks"][obj.id]
+
+
+def test_raised_top_is_checked_against_finished_solid():
+    project = Project.from_mesh(block())
+    obj = project.objects[0]
+    stamp = Stamp(obj.mesh.fingerprint, 2, (40, 30, 30), operation="raise")
+    _, compiled = project.export(obj.id, stamp)
+    assert compiled.result.points[:, 2].max() == pytest.approx(30.4)
+    assert any("printer bounds" in warning for warning in compiled.warnings)
+
+
+@pytest.mark.parametrize("change", ["orphan", "text", "base", "shared", "duplicate-config"])
+def test_every_saved_mark_has_one_verified_owner(change):
+    source = Project.from_mesh(block())
+    data, _ = source.export("2", stamp_for(source))
+    project = Project.load(data, "master.3mf")
+    root, config, manifest = project.root, project.config, project.manifest
+    if change == "orphan":
+        manifest["marks"]["10"] = manifest["marks"].pop("2")
+        owner = config.find("object")
+        owner.remove(owner.find("part[@id='3']"))
+        components = root.find(f".//{tag('object')}[@id='2']/{tag('components')}")
+        components.remove(components.find(f"{tag('component')}[@objectid='3']"))
+    elif change == "text":
+        manifest["marks"]["2"]["stamp"]["text"] = "tampered"
+    elif change == "base":
+        item = root.find(f".//{tag('item')}")
+        item.set("transform", "1 0 0 0 1 0 0 0 1 11 10 0")
+    elif change == "shared":
+        components = ET.SubElement(
+            ET.SubElement(root.find(tag("resources")), tag("object"), {"id": "9"}),
+            tag("components"),
+        )
+        ET.SubElement(components, tag("component"), {"objectid": "3"})
+    else:
+        ET.SubElement(config, "object", {"id": "2"})
+    entries = project.entries | {
+        ROOT_MODEL: xml_bytes(root),
+        CONFIG: xml_bytes(config),
+        MANIFEST: json.dumps(manifest).encode(),
+    }
+    with pytest.raises(ModelError):
+        Project.load(packed(entries), "changed.3mf")
+
+
+def test_sidecar_restores_exact_master_and_rejects_changed_identity():
+    source = Project.from_mesh(block())
+    marked, _ = source.export("2", stamp_for(source))
+    master = Project.load(marked, "master.3mf")
+    sidecar = master.placement_sidecar()
+    geometry = dict(master.entries)
+    del geometry[MANIFEST]
+    with pytest.raises(ModelError, match="parameters were lost"):
+        Project.load(packed(geometry), "resaved.3mf")
+    restored = Project.load(packed(geometry), "resaved.3mf", sidecar=sidecar)
+    assert restored.manifest == master.manifest
+    sidecar["objects"]["2"]["matrix"][0][-1] += 1
+    with pytest.raises(ModelError, match="sidecar"):
+        Project.load(packed(geometry), "resaved.3mf", sidecar=sidecar)
+
+
+def test_import_bounds_vertices_before_mesh_arrays(monkeypatch):
+    from basemark import project3mf
+
+    source = Project.from_mesh(block())
+    root = xml(source.entries[ROOT_MODEL])
+    points = root.find(f".//{tag('vertices')}")
+    for coordinate in range(5):
+        ET.SubElement(points, tag("vertex"), {"x": str(coordinate), "y": "0", "z": "0"})
+    monkeypatch.setattr(project3mf, "MAX_EXPANDED_VERTICES", 10, raising=False)
+    with pytest.raises(ModelError, match="vertex budget"):
+        Project.load(packed(source.entries | {ROOT_MODEL: xml_bytes(root)}), "expanded.3mf")
+
+
+@pytest.mark.parametrize(
+    "other_y, other_plate, collision", [(0.2, False, True), (0.2, True, False), (0.4, False, False)]
+)
+def test_raised_text_plate_neighbours_and_contact(other_y, other_plate, collision):
+    import copy
+
+    source = Project.from_mesh(block())
+    root, config = source.root, source.config
+    obj = root.find(f".//{tag('object')}[@id='2']")
+    neighbour = copy.deepcopy(obj)
+    neighbour.set("id", "3")
+    root.find(tag("resources")).append(neighbour)
+    part = copy.deepcopy(config.find("object"))
+    part.set("id", "3")
+    config.append(part)
+    ET.SubElement(
+        root.find(tag("build")),
+        tag("item"),
+        {"objectid": "3", "transform": f"1 0 0 0 1 0 0 0 1 10 {-30 - other_y} 0"},
+    )
+    if other_plate:
+        for oid in ("2", "3"):
+            plate = ET.SubElement(config, "plate")
+            instance = ET.SubElement(plate, "model_instance")
+            ET.SubElement(instance, "metadata", {"key": "object_id", "value": oid})
+    project = Project(
+        source.entries | {ROOT_MODEL: xml_bytes(root), CONFIG: xml_bytes(config)}, "pair.3mf"
+    )
+    stamp = stamp_for(project, operation="raise")
+    if collision:
+        with pytest.raises(ModelError, match="would intersect"):
+            project.export("2", stamp)
+    else:
+        assert project.export("2", stamp)[0]
+
+
+@pytest.mark.parametrize(
+    "materials, override, expected",
+    [
+        (["PETG"], None, {"value": "PETG", "source": "single project filament"}),
+        (["PETG", "PLA"], None, {"value": "", "source": "unknown"}),
+        (["PETG"], "2", {"value": "", "source": "unknown"}),
+    ],
+)
+def test_per_object_filament_suggestion_requires_unambiguous_project_evidence(
+    materials, override, expected
+):
+    source = Project.from_mesh(block())
+    if override:
+        ET.SubElement(
+            source.config.find("object"), "metadata", {"key": "extruder", "value": override}
+        )
+    entries = source.entries | {
+        CONFIG: xml_bytes(source.config),
+        "Metadata/project_settings.config": json.dumps({"filament_type": materials}).encode(),
+    }
+    project = Project(entries, "test.3mf")
+    assert project.to_json()["objects"][0]["material_suggestion"] == expected
+
+
+def test_repeated_mesh_references_are_charged_against_expansion_budget(monkeypatch):
+    from basemark import project3mf
+
+    source = Project.from_mesh(block())
+    root, config = source.root, source.config
+    obj = root.find(f".//{tag('object')}[@id='2']")
+    second = ET.SubElement(root.find(tag("resources")), tag("object"), {"id": "3"})
+    ET.SubElement(ET.SubElement(second, tag("components")), tag("component"), {"objectid": "1"})
+    ET.SubElement(
+        obj.find(tag("components")),
+        tag("component"),
+        {
+            "objectid": "3",
+            "transform": "1 0 0 0 1 0 0 0 1 80 0 0",
+        },
+    )
+    ET.SubElement(config.find("object"), "part", {"id": "3", "subtype": "normal_part"})
+    monkeypatch.setattr(project3mf, "MAX_EXPANDED_TRIANGLES", 20)
+    with pytest.raises(ModelError, match="triangle budget"):
+        Project(
+            source.entries | {ROOT_MODEL: xml_bytes(root), CONFIG: xml_bytes(config)},
+            "expanded.3mf",
+        )
+
+
+def test_inclined_side_raise_rejects_new_penetration_in_build_coordinates():
+    source = Project.from_mesh(block())
+    item = source.root.find(f".//{tag('item')}")
+    angle = np.radians(17)
+    cos, sin = np.cos(angle), np.sin(angle)
+    item.set("transform", f"1 0 0 0 {cos} {sin} 0 {-sin} {cos} 10 10 0")
+    project = Project(source.entries | {ROOT_MODEL: xml_bytes(source.root)}, "inclined.3mf")
+    obj = project.objects[0]
+    anchor = (40, 10 - sin * 0.08, cos * 0.08)
+    stamp = Stamp(
+        obj.mesh.fingerprint,
+        4,
+        tuple(map(float, anchor)),
+        text="I",
+        height=0.1,
+        depth=0.6,
+        operation="raise",
+    )
+    with pytest.raises(ModelError, match="below the plate"):
+        project.export(obj.id, stamp)
+
+
+def test_new_owned_volume_cannot_cross_archive_limit(monkeypatch):
+    from basemark import project3mf
+
+    source = Project.from_mesh(block())
+    before = dict(source.entries)
+    monkeypatch.setattr(project3mf, "MAX_PACKAGE", sum(map(len, before.values())) + 100)
+    with pytest.raises(ModelError, match="archive size"):
+        source.export("2", stamp_for(source))
+    assert source.entries == before
+
+
+def test_relative_external_part_path_resolves_against_model_directory():
+    from basemark.project3mf import PRODUCTION
+
+    source = Project.from_mesh(block())
+    root = source.root
+    resources = root.find(tag("resources"))
+    part = resources.find(f"{tag('object')}[@id='1']")
+    resources.remove(part)
+    external = ET.Element(tag("model"), {"unit": "millimeter"})
+    ET.SubElement(external, tag("resources")).append(part)
+    root.find(f".//{tag('component')}").set(f"{{{PRODUCTION}}}path", "Objects/part.model")
+    entries = source.entries | {
+        ROOT_MODEL: xml_bytes(root),
+        "3D/Objects/part.model": xml_bytes(external),
+    }
+    restored = Project.load(packed(entries), "relative.3mf")
+    assert restored.objects[0].mesh.fingerprint == source.objects[0].mesh.fingerprint

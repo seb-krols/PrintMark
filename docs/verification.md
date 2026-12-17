@@ -3,6 +3,213 @@
 This document distinguishes software checks from tests on physical printers. It is not a
 certificate of print quality or blanket firmware compatibility.
 
+## 0.10.0a2 local preview
+
+The owner approved the next local version. The project metadata, lockfile and both
+entry points use `0.10.0a2`. Source tests used Arch Linux, Python 3.12.15, signed
+Xvfb, OrcaSlicer 2.5.2, PrusaSlicer 2.8.1 and Chromium 152 on the Ryzen 5 1400.
+The source suite passed **311 Python/Tk tests and 7 Chromium tests**, with zero required
+skips. Chromium exercised an actual 200% browser zoom setting in a disposable profile,
+and a 24-object plate with duplicate names, a rotated face and a warning inspection.
+The Orca fixture rebinds an unsliced native re-save to the original master, edits the
+label and verifies one remaining owned native part. A moved native cutter is refused.
+
+The Linux development archive, wheel and source distribution were built locally. The
+locked offline wheel install on Python 3.12.15 reported `0.10.0a2` through both commands.
+The frozen HTTP and hook smoke tests passed, and the frozen Chromium run passed **1
+additional test**. The frozen command also rebound a native 2.5.2 re-save, wrote a new
+master and preserved both source hashes. The ZIP verified as
+`ec5e6eb7a32a9a802d6a262bdb900bd7c81110dd8ec2668635543d6b2948c40a`.
+Its build details identify repository base `f3a5c01` and local software source digest
+`6d071e5c195202b0fe9e08994d9f00d2a58373165458d49850092dcf918c8915`.
+
+### Timing after the review and checkpoint updates
+
+| Warm p95 | Reviewed baseline | First preview | 0.10.0a2 working build |
+| --- | ---: | ---: | ---: |
+| Flat edit to displayed frame | 602 ms | 467 ms | 350 ms |
+| Curved edit to displayed frame | 1,449 ms | 866 ms | 783 ms |
+| Curved Fit in geometry benchmark | 2,920 ms | 935 ms | Same geometry search |
+
+The browser telemetry run recorded one preview request for a burst of seven edits and
+zero rendered frames during each one-second idle window. Renderer task CPU was about
+2 ms and GPU-process CPU was about 10 ms per window in Chromium's software-WebGL run.
+Those process counters do not measure hardware GPU utilization. Observed next-frame
+input feedback was under 14 ms p95. Browser decode was about 3 ms flat and 12 ms curved
+p95. The 65 ms debounce meets the proposed flat goal narrowly in the run without
+telemetry. The regular 350 ms target is an evaluation criterion for this workstation.
+
+The 115-second batches completed 30 warm trials per case on both the reviewed baseline and the current implementation. Reference p95
+evaluation ceilings are 0.5 s for dense planar (425 ms observed), 1 s for 10k curved
+(712 ms), and 3 s for 100k curved (2,147 ms). A near-limit all-or-nothing rejection when
+the result exceeds the mesh limit is evaluated within 5 s (3,871 ms p95). These are
+local heavy-case budgets selected from the measured workloads. Keep the older
+12-second timeout rows as outcomes. The large copied Prusa fixture measured 1.27 → 1.36 s p95 with the same 179 changed moves and two stamps. In its per-stage run the continuation footprint and placement search dominated
+audit writes. The atomic checkpoint measured about 0.84 ms flat and 1.66 ms curved
+median on the small reference jobs. The separate checkpoint writer preserves
+per-generation ordering. A fault test keeps the prior snapshot recoverable while a
+new project opens during disk I/O.
+
+Run `uv run --frozen python scripts/benchmark_stages.py` for stage and hook profiles.
+The timing runner adds browser feedback, decode, idle and coalescing with
+`--telemetry`. Raw records are [browser](verification/browser-a2.json),
+[telemetry](verification/browser-telemetry-a2.json), [geometry and hook stages](verification/stages-a2.json)
+and the [extended baseline matrix](verification/matrix-extended-baseline-f3a5c01.json)
+and [extended current matrix](verification/matrix-a2.json). The [geometry comparison](verification/geometry-parity-a2.json)
+records cutter, result and face-highlight fingerprints for the small cases.
+
+### Remaining release gates
+
+- **B1** Use the actual pilot installer on a disposable native Windows account or VM.
+  The occupied-folder guard must fail before changing the canaries or pilot payload.
+  Install the preview beside it and reopen the original pilot records after
+  uninstall. A live record conversion requires approved field mapping and backup
+  rollback. The Linux replica checks duplicate prefixes and hard-linked records.
+- **F2** Verify the packaged binaries on native Windows and macOS. Exercise a fresh
+  install, upgrade, occupied-directory refusal, both launchers, a blocked write, an
+  offline master download, restart and uninstall with records preserved. The approved
+  preview version is available as a local artifact.
+- **F3** The shop operator must approve the coupon models, profiles and tolerances.
+  Fresh control and marked trials must meet the independent reading, contact, wall,
+  counters and dimensional criteria in the [physical matrix](lab-validation.md).
+
+The Orca workflow is ready for supported-layout offline evaluation with editable
+masters and verified rebinding. The Prusa hook is ready for isolated workstation
+software evaluation. Both still require their native and physical gates.
+
+## Engineering preview
+
+Source baseline `f3a5c01` on `printmark-3d-preview`. All test projects, compiled programs,
+slicer work directories and audit data were disposable. The source archives and existing
+working-tree additions were preserved.
+
+### Commands
+
+```bash
+uv run --frozen python scripts/verify.py
+PRINTMARK_ORCA=/path/to/OrcaSlicer \
+PRINTMARK_PRUSA=/path/to/PrusaSlicer \
+PRINTMARK_CHROMIUM=/path/to/chromium \
+uv run --frozen python scripts/verify.py --qualification
+```
+
+Install a compatible Chromium or set `PRINTMARK_CHROMIUM`. The command uses Playwright
+1.58.0 as a development-only dependency. Use an active Tk display or Xvfb.
+The qualification command requires both slicers and rejects skipped cases. This is a source
+software gate. Native installation, physical qualification and approved release version
+have separate gates.
+
+### Results and artifact
+
+- Linux locked dependency sync, Ruff lint, Ruff format and `git diff --check` passed.
+  The full Python and Tk suite on the isolated Xvfb display returned **304 passes**.
+  Both external slicers were configured for this run. The source Chromium suite
+  returned **5 passes**. There were no required skips.
+- The frozen Linux build passed the 3D CLI, offline HTTP asset/notice/font checks, an
+  editable master reopen, copied Prusa fixture stamping and ID lookup. The independent
+  frozen Chromium check returned **1 pass** and downloaded a verified editable archive.
+- The local development ZIP SHA-256 is
+  `c699d17d7795c601b110abdbf799999b34225100b571a461581848acc8a380c0`.
+  Its `build-details.json` records baseline Git HEAD and the development source digest
+  `8ba5a6990bc485276a9951a57fb931186f457d7ebf626fc255c2f917b0907dd2`.
+  The archive still identifies as 0.10.0a1. It is a local test artifact pending the
+  owner's version decision and platform qualification.
+
+### Readiness
+
+| Workflow | Ready for | Remaining gate |
+| --- | --- | --- |
+| Orca 3D companion | Supported-layout offline engineering evaluation on Linux using PrintMark masters | Exact rebinding after Orca changes IDs/transforms, dense-plate and zoom verification, heavy input budgets, native installers and physical coupons. |
+| Prusa underside hook | Separate workstation evaluation with disposable settings and records | Native Windows pilot isolation and upgrade/uninstall, operator layer-review checks, approved migration mapping and physical crossings/legibility trials. |
+
+### Native slicers and browser
+
+- OrcaSlicer 2.5.2 official Linux AppImage, verified SHA-256
+  `22fa88884dec3fdbd29e90cba9912fcff6fb57a60b1bdc1a6c189c61a6b0a870`.
+  The disposable generic profile used PLA, a 0.4 mm nozzle and 0.2 mm layers.
+  The suite verified the planar wall recess relative to control, raised top layers,
+  underside and curved recesses, a rotated two-object pair, support paint and modifier
+  settings in a native re-save.
+  The raised top's first-layer contact matched within 0.002 mm envelope tolerance and
+  0.2 mm² symmetric difference. These were software comparison tolerances.
+  The unsliced re-save retained the native part but dropped the custom manifest and
+  changed identifiers, so it could not be reopened as an exact sidecar master.
+  [Upstream release](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.2)
+- PrusaSlicer 2.8.1 Linux GTK3, upstream AppImage with observed SHA-256
+  `565f2f4bd4dbb05904a459d54db1916b6932124709c1d17b5aacfe9f5f2f1b03`.
+  Fresh 0.2 mm software-only slices preserved the eligible sparse interior and excluded
+  the exposed pocket floor. Copied MK3S fixtures covered hook replay and audit behavior.
+  [Upstream release](https://github.com/prusa3d/PrusaSlicer/releases/tag/version_2.8.1)
+- Chromium 152 with offline assets, actual ray picking and downloads. The browser
+  inspected object intent, undo and saved removal, literal custom text, stale Fit,
+  corrupt recovery choice, an interrupted edit response and WebGL failure. The downloaded
+  archive was checked for native subtype, text, build transform and owned object set.
+  [3D editor screenshots](3d-editor.md#editing-and-persistence)
+- A real Tk display and temporary, signed Xvfb package were used for UI checks.
+  The [layer diagnostic screenshot](images/underside-toolpaths.png) shows synthetic
+  toolpaths for an asymmetric label. It is a wire view of the writer's intervals.
+
+### Performance
+
+Ryzen 5 1400, Arch Linux x86-64, Python 3.12.15. Small cases use one cold trial and 30 warm
+trials. Browser times start at a Playwright input event and include debounce, HTTP,
+checkpoint, browser decode and two animation frames, including automation overhead.
+Geometry timings isolate compilation, selected preview serialization and Fit.
+
+| Case | Baseline p95 | Current p95 | Proposed budget |
+| --- | ---: | ---: | ---: |
+| Flat edit to displayed frame | 602 ms | 467 ms | 350 ms, open |
+| Curved edit to displayed frame | 1,449 ms | 866 ms | 1,000 ms, met on this fixture |
+| Curved Fit in geometry benchmark | 2,920 ms | 935 ms | 2,000 ms, met on this fixture |
+| Flat geometry compile | 45.0 ms | 46.4 ms | |
+| Curved geometry compile | 492 ms | 435 ms | |
+
+Average HTTP preview bytes shrank from 76,817 to 40,755 on the planar scene and from
+1,105,231 to 423,802 on the curved scene. The current suggested curved size was 4.5 mm.
+The old heuristic returned 4.7 mm. The current contract returns a validated suggestion
+and makes no maximum-size claim. Small-case Python peak RSS was about 103 → 105 MiB.
+
+Run `uv run --frozen python scripts/benchmark_editor3d.py` for the small geometry cases and
+`uv run --frozen python scripts/benchmark_matrix.py` for the wider matrix. Set `--source`
+to a source snapshot for baseline comparison. The offline browser timing command is
+`uv run --frozen --with playwright==1.58.0 python tests/browser/measure_latency.py --chromium /usr/bin/chromium`.
+Its `--source` option selects the captured revision.
+
+The 24-object import median was 34.0 → 27.0 ms. Dense planar was 310 → 310 ms median.
+A failed long-label Fit went from about 796 ms to 0.34 ms median after a bounding check.
+The 10k/100k/near-limit curved cases and the large hook fixture timed out in at least
+one 12-second measurement batch. Their partial observations are retained and do not
+qualify those workloads. The near-limit mark also crosses the supported result size.
+Idle rendering stopped in Chromium and a view change resumed it. Idle CPU/GPU,
+full stage attribution and the 100 ms visible-input target remain unmeasured.
+
+Raw times and package-independent workload evidence are in
+[geometry baseline](verification/editor-baseline-f3a5c01.json),
+[current geometry](verification/editor-current.json),
+[browser baseline](verification/browser-baseline-f3a5c01.json),
+[current browser](verification/browser-current.json),
+[matrix baseline](verification/matrix-baseline-f3a5c01.json) and
+[current matrix](verification/matrix-current.json). The isolated Python loop identified
+in the earlier curved Fit profile used under 30% of that run, and fewer candidates met
+the workload budget without a language change. Keep the native kernels with their
+Python reference implementation.
+
+### Change inventory
+
+- 3D geometry, ownership and recovery — `src/basemark/model3d.py`, `project3mf.py`,
+  `editor3d.py`, `drafts.py` and the local HTML, CSS and JavaScript in
+  `src/basemark/assets/editor3d/`.
+- Prusa hook — `src/basemark/gcode_parser.py`, `gcode_writer.py`, `footprint.py`,
+  `placement.py`, `preview.py`, `popup.py`, `service.py`, `text_geom.py`, `config.py`,
+  `counter.py`, `settings_ui.py` and `__main__.py`.
+- Packaging — `packaging/package_release.py` and `packaging/windows_installer.iss`.
+- Checks and repeatable measurements — `scripts/verify.py`, `benchmark_editor3d.py`,
+  `benchmark_matrix.py`, the 3D/browser/slicer checks and the Prusa parser, service,
+  settings, counter and Tk tests under `tests/`.
+- Operating instructions and evidence — this record, the engineering plan, 3D editor
+  guide, roadmap, recovery guide, Windows handoff, lab validation matrix, README, INSTALL,
+  changelog, three synthetic screenshots and raw JSON measurements under `docs/verification/`.
+
 ## 0.10.0a1 (2026-11-28): recovery and preview packaging
 
 - Full Linux suite: **231 passed, 1 skipped**. The optional Orca contract test was skipped

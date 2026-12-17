@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from shapely import STRtree
 from shapely.geometry import LineString, Point
 from shapely.prepared import prep
 
@@ -32,13 +33,17 @@ class Rewrite:
     text: str
     removed_e: float
     changed_moves: int
+    coverage: tuple[tuple[float, ...], ...] = ()
+    edited_paths: dict = field(default_factory=dict)
 
 
-def rewrite(program: Program, label, layers: int, stamp_id: str) -> Rewrite:
+def rewrite(program: Program, label, layers: int, stamp_id: str, *, stamps=()) -> Rewrite:
     if label.is_empty or not label.is_valid:
         raise SafeSkip("invalid label geometry")
     prepared = prep(label)
-    changes = {}
+    indexes = STRtree(stamps) if stamps else None
+    coverage = [[0.0] * layers for _ in stamps]
+    changes, edited_paths = {}, {}
     removed, count = 0.0, 0
     nl = program.newline
     for move in program.moves:
@@ -59,8 +64,8 @@ def rewrite(program: Program, label, layers: int, stamp_id: str) -> Rewrite:
         ]
         if not any(inside for _, _, inside in intervals):
             continue
-        output = []
-        kept = 0.0
+        output, segments = [], []
+        kept = emitted = 0.0
         prior = move.start[:2]
         for n, (a, b, inside) in enumerate(intervals):
             endpoint = path.interpolate(b, normalized=True)
@@ -71,15 +76,27 @@ def rewrite(program: Program, label, layers: int, stamp_id: str) -> Rewrite:
             words = [move.command, f"X{fmt(x)}", f"Y{fmt(y)}"]
             if "Z" in move.params and n == 0:
                 words.append(f"Z{fmt(move.params['Z'])}")
+            if inside and indexes is not None and end != tuple(round(p, 7) for p in prior):
+                omitted = round(move.delta_e * (b - a), 9)
+                middle = path.interpolate((a + b) / 2, normalized=True)
+                for stamp_index in indexes.query(middle, predicate="covered_by"):
+                    coverage[int(stamp_index)][move.layer] += omitted
             if not inside:
                 delta = move.delta_e * (b - a)
                 kept += delta
-                words.append(f"E{fmt(delta if move.e_relative else move.e_start + kept, 9)}")
+                encoded_e = fmt(delta if move.e_relative else move.e_start + kept, 9)
+                words.append(f"E{encoded_e}")
+                if move.e_relative:
+                    emitted += float(encoded_e)
+                else:
+                    emitted = float(encoded_e) - move.e_start
             if "F" in move.params and n == 0:
                 words.append(f"F{fmt(move.params['F'])}")
             if n == 0 and move.comment:
                 words.append(f";{move.comment}")
             output.append(" ".join(words) + nl)
+            if indexes is not None and end != prior:
+                segments.append((prior, end, not inside))
             prior = end
         if not move.e_relative:
             # Restore the original logical E coordinate without moving the motor.
@@ -87,10 +104,12 @@ def rewrite(program: Program, label, layers: int, stamp_id: str) -> Rewrite:
             # retractions, mode changes, and the unmodified upper layers.
             output.append(f"G92 E{fmt(move.e_end, 9)} ; BaseMark restore E coordinate{nl}")
         changes[move.index] = "".join(output)
-        removed += move.delta_e - kept
+        if indexes is not None:
+            edited_paths[move.index] = segments
+        removed += move.delta_e - emitted
         count += 1
-    if not count or removed <= 0:
+    if (not count or removed <= 0) and indexes is None:
         raise SafeSkip("label does not intersect printable paths")
     marker = f"; BASEMARK stamp {stamp_id}; layers={layers}; removed_filament_mm={fmt(removed)}{nl}"
     result = marker + "".join(changes.get(i, line) for i, line in enumerate(program.lines))
-    return Rewrite(result, removed, count)
+    return Rewrite(result, removed, count, tuple(map(tuple, coverage)), edited_paths)

@@ -10,6 +10,26 @@ $env:APPDATA = Join-Path $trial 'User data'
 New-Item $trial -ItemType Directory -Force | Out-Null
 try {
     $setup = (Get-ChildItem dist/basemark-*-windows-x64-setup.exe | Select-Object -Last 1).FullName
+    # Use a disposable stand-in for the old install. The preview must stop
+    # before InstallDelete or file copying when pointed at that directory.
+    $pilot = Join-Path $trial 'Pilot stand-in'
+    $pilotRuntime = Join-Path $pilot '_internal'
+    New-Item $pilotRuntime -ItemType Directory -Force | Out-Null
+    $pilotExe = Join-Path $pilot 'basemark.exe'
+    $pilotMarker = Join-Path $pilotRuntime 'pilot-canary.txt'
+    'existing executable' | Set-Content $pilotExe
+    'existing runtime' | Set-Content $pilotMarker
+    $pilotHashes = (Get-FileHash @($pilotExe, $pilotMarker)).Hash -join ','
+    $pilotOptions = @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$pilot`""
+    )
+    $blocked = Start-Process $setup -ArgumentList $pilotOptions -Wait -PassThru
+    if ($blocked.ExitCode -eq 0 -or
+        ((Get-FileHash @($pilotExe, $pilotMarker)).Hash -join ',') -ne $pilotHashes -or
+        (Test-Path (Join-Path $pilot 'printmark-preview-install.ini'))) {
+        throw 'Preview setup did not preserve an occupied pilot folder'
+    }
+
     $options = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$install`"")
     $p = Start-Process $setup -ArgumentList $options -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Installer failed: $($p.ExitCode)" }

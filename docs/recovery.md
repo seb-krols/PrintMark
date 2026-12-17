@@ -29,8 +29,14 @@ stamped export. BaseMark requires an exact SHA-256 match, then records the origi
 and advances the counter without modifying the selected file. A mismatch preserves the journal.
 The CLI equivalent is `basemark --recover-from "path/to/final.gcode"` (plus `--config` if used).
 
-Opening or saving settings and performing a dry-run/check do not commit pending audits, and
-Next ID cannot be changed while a journal is pending.
+Opening or saving settings and performing a dry-run/check keep pending audits intact.
+Use **Advance Next ID…** in Settings for a separate confirmed forward-only change.
+An open settings window refreshes the counter when saving preferences. Resolve a pending
+audit before advancing or changing its counter path.
+
+Settings displays the file and parse error for unreadable configurations. Copy the original
+to a backup before explicitly repairing from a valid settings file. The separate 0.9.x pilot's
+configuration is read-only in the preview. Open it with the pilot release.
 Normal stamping runs still recover a known transaction before assigning another ID.
 
 If the result cannot be established, preserve the journal backup and retire the uncertain ID:
@@ -58,3 +64,14 @@ prefix/series; the software cannot reconstruct IDs from parts already in the lab
 Malformed CSV headers/rows also block stamping before file replacement. Preserve the file
 and restore a backup. **Find part** and `--lookup ID` are read-only ways to inspect valid
 history; conflicting duplicate entries are displayed together rather than silently selecting one.
+
+
+## Uncertain file replacement
+
+A **Verify output** result means the final bytes could not be established after a failed
+write. Preserve the journal and candidate G-code. Once the file can be read, compare its
+exact hash through the recovery path above. Record an unresolved export as uncertain
+until the file's state is established.
+
+The Orca companion stores reversible placement drafts separately from the hook's audit
+records. See [3D editing and persistence](3d-editor.md#editing-and-persistence).

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .config import atomic_write, config_dir, load_settings, validate_paths
+from .config import PilotConfiguration, atomic_write, config_dir, load_settings, validate_paths
 from .env import diagnostic_env
 from .errors import SafeSkip
 
@@ -63,12 +63,20 @@ def parser():
         "--dump-all-env", action="store_true", help="include all SLIC3R keys (may include secrets)"
     )
     p.add_argument("--diagnostics-output", type=Path, help="environment JSON destination")
+    p.add_argument("--preview-layer", type=int, help="draw actual paths in an underside SVG")
+    p.add_argument(
+        "--preview-original", action="store_true", help="draw the unchanged layer control"
+    )
     return p
 
 
 def main(argv=None) -> int:
     cli = parser()
     args = cli.parse_args(argv)
+    if args.preview_layer is not None and not args.preview_output:
+        cli.error("--preview-layer requires --preview-output")
+    if args.preview_original and args.preview_layer is None:
+        cli.error("--preview-original requires --preview-layer")
     if args.json and args.lookup is None:
         cli.error("--json requires --lookup ID")
     if args.gcode and (
@@ -171,10 +179,15 @@ def main(argv=None) -> int:
             dict(os.environ),
             dry_run=args.dry_run or args.check,
             preview=args.preview_output,
+            preview_layer=args.preview_layer,
+            preview_original=args.preview_original,
         )
         pending = outcome.status == "stamped-pending-audit"
         report(outcome)
-        print(f"BaseMark: {outcome.message}", file=sys.stderr if pending else sys.stdout)
+        print(
+            f"BaseMark: {outcome.message}",
+            file=sys.stderr if pending or outcome.status == "verify-output" else sys.stdout,
+        )
         if pending:
             notify(outcome.message, stamped=True)
         return 0
@@ -184,6 +197,9 @@ def main(argv=None) -> int:
             file=sys.stderr,
         )
         return 0
+    except PilotConfiguration as exc:
+        print(f"BaseMark: skipped — {exc}", file=sys.stderr)
+        return 2 if args.check else 0 if args.gcode else 1
     except (SafeSkip, OSError, ValueError) as exc:
         from .service import Outcome
 

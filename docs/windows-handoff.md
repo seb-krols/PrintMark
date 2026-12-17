@@ -1,5 +1,15 @@
 # Windows handoff: build, verify and qualify BaseMark v0.4 on Windows
 
+The engineering preview uses a separate **BaseMark Preview** installer identity and
+program folder. Keep the 0.9.x pilot program, preset and records intact. Native qualification
+must verify both applications side by side, the **PrintMark 3D** shortcut, WebGL startup,
+separate temporary state, and preservation of settings and records through uninstall.
+See [preview installation and pilot compatibility](../INSTALL.md).
+The disposable installer test includes an occupied-folder canary as well as the successful
+preview install, scripts, upgrade and uninstall. A native Windows test with the actual
+0.9.1 pilot remains separate. Run only in a disposable Windows account or VM.
+
+
 ## 3D companion: new qualification work
 
 Previously released Windows installers do not include `printmark-3d`. The new portable

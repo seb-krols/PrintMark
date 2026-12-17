@@ -1,6 +1,27 @@
 # Changes
 
-## Unreleased — 3D surfaces
+## 0.10.0a2 — local engineering preview
+
+- Review all object intents before exporting. Undo, redo and saved-mark removal persist in
+  the draft. The editor keeps invalid edits and warnings visible by object and checks the
+  reviewed revision on export.
+- Leave unknown production filament assignments blank. Confirm material-linked labels or
+  enter custom text. Reject raised geometry that adds material below the plate or collides
+  with another printable object.
+- Download an editable master, Orca file or strict project sidecar. Choose earlier
+  recovery snapshots and inspect the original solid, marked result or a section.
+- The Prusa hook checks for extrusion removed by each stamp in every requested layer and
+  uses continuation and exposed roof evidence to protect open pockets. The popup offers
+  layer toolpaths and distinguishes the internal audit ID.
+- Protect the installed 0.9.x pilot from preview installer replacement and settings
+  writes. Preview configurations also reject reuse of the pilot prefix and linked records.
+
+- Rebind an unchanged Orca 2.5.2 re-save to its original master with explicit object IDs
+  and verified stamp and base geometry. The operation keeps both input files intact.
+- Verify the editor at real 200% Chromium zoom, retain dense job review rows, and show build
+  axes in camera orientation. The Prusa hook also exports edited-layer and control SVGs.
+
+### 3D surfaces and controls
 
 - Stamps now work on curved and uneven 3D surfaces, not just exactly flat faces. Text is
   projected onto the solid along the smoothed surface normal; depth follows the surface.
@@ -8,7 +29,7 @@
   nearby edges warn. Flat faces keep the exact planar stamp (#1, #3).
 - Orange changed-geometry highlight uses Boolean provenance, correct on any surface (#2).
 - The editor reports flat versus curved placement and the maximum surface slope (#4).
-- **Fit** finds the largest valid text height at the current position (`api/fit`) (#5).
+- **Fit** suggests a validated text height at the current position (`api/fit`) (#5).
 - Undo/redo (Ctrl+Z, Ctrl+Shift+Z/Ctrl+Y), arrow-key nudging and `[`/`]` rotation (#6).
 - Faster mesh validation (vectorised edge check).
 

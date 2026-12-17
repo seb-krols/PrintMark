@@ -1,21 +1,26 @@
 from __future__ import annotations
 
+import math
+import string
 import tkinter as tk
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import PurePath
 from tkinter import ttk
 
 from shapely import union_all
 
 from .errors import SafeSkip
-from .footprint import polygons
+from .footprint import MAX_PARTS, polygons
 from .placement import (
     MIN_TEXT_HEIGHT_MM,
     Placement,
+    auto_place,
     interactive_placements,
     placement_problem,
     placement_warnings,
 )
+from .preview import layer_toolpaths
 from .ui_common import (
     ACCENT,
     BG,
@@ -34,19 +39,49 @@ from .ui_common import (
 
 class PlacementWindow:
     def __init__(
-        self, root, footprint, regions, placed, settings, material, part_id, *, demo=False
+        self,
+        root,
+        footprint,
+        regions,
+        placed,
+        settings,
+        material,
+        part_id,
+        *,
+        demo=False,
+        coverage=None,
+        program=None,
+        job_name="",
+        surface_problem="",
     ):
         # regions: one safe area per labelled part (a part's area may be in pieces).
         self.regions = list(regions)
         self.root, self.footprint = root, footprint
         self.surface = union_all(self.regions)
         self.recommended_surface = self.surface.intersection(footprint.buffer(-settings.margin_mm))
-        self.parts = len(list(polygons(footprint)))
+        self.islands = sorted(polygons(footprint), key=lambda island: island.area, reverse=True)
+        self.parts = len(self.islands)
+        self.island_notes = []
+        self.removed = {}
+        self.bounds = footprint.bounds
+        self.static_size = None
+        self.stamp_items = {}
+        self.layer_items_key = None
+        self.redraw_pending = None
+        self.surface_problem = surface_problem
+        self.program = program
+        self.extrusion_width = (
+            next((move.width for move in program.moves if move.part and move.layer == 0), None)
+            if program is not None
+            else None
+        )
         self.placements, self.settings = list(placed), settings
         self.selected = 0
         self.result = None
         self.drag_anchor = None
         self.demo = demo
+        self.coverage = coverage
+        self.path_review = None
         self.text = (
             placed[0].text
             if placed
@@ -63,8 +98,8 @@ class PlacementWindow:
         brand(
             root,
             "PLACEMENT / DEMO" if demo else "PLACEMENT / EXPORT",
-            "Give this part an identity.",
-            "A small mark on the bottom. A material you can identify long after printing.",
+            PurePath(job_name).name if job_name else "Underside placement",
+            f"{material} · viewed from below",
         )
         divider(root)
         body = ttk.Frame(root)
@@ -87,13 +122,35 @@ class PlacementWindow:
             highlightthickness=1,
             highlightbackground=LINE,
             cursor="hand2",
+            takefocus=True,
         )
         self.canvas.pack(fill="both", expand=True)
+        controls = ttk.Frame(drawing)
+        controls.pack(fill="x", pady=(8, 0))
+        self.island_list = ttk.Combobox(controls, state="readonly", width=38)
+        self.island_list.pack(side="left")
+        self.island_list.bind("<<ComboboxSelected>>", self.select_island)
+        ttk.Button(controls, text="Restore stamp", command=self.restore_island).pack(side="left")
+        self.layer = None
+        if program is not None:
+            self.layer = ttk.Combobox(
+                controls,
+                state="readonly",
+                width=15,
+                values=("Stamp outline", *(f"Layer {n}" for n in range(1, settings.layers + 2))),
+            )
+            self.layer.current(0)
+            self.layer.pack(side="left", padx=(8, 0))
+            self.layer.bind("<<ComboboxSelected>>", self.draw)
+            self.original = tk.BooleanVar(value=False)
+            ttk.Checkbutton(
+                controls, text="Original", variable=self.original, command=self.draw
+            ).pack(side="left")
         ttk.Label(
             drawing,
             text="UNDERSIDE VIEW: as you will read it from below; the G-code is mirrored "
             "automatically.\nClick a stamp to select it  •  Drag or arrow keys to move "
-            "(Shift = 2 mm)  •  R rotate  •  +/− size  •  Del remove  •  Tab next",
+            "(Shift = 2 mm)  •  R rotate  •  +/− size  •  Del remove  •  Ctrl+Tab next stamp",
             font=(FONT, 9),
             foreground=MUTED,
         ).pack(anchor="w", pady=(10, 0))
@@ -109,7 +166,12 @@ class PlacementWindow:
         )
         for label, value in [
             ("Material", material),
-            ("Part ID", part_id),
+            (
+                "Printed ID"
+                if any(key == "id" for _, key, _, _ in string.Formatter().parse(settings.template))
+                else "Internal ID",
+                part_id,
+            ),
             ("Depth", f"{settings.layers} layers"),
             ("Suggested margin", f"{settings.margin_mm:g} mm"),
             ("Stamps", None),
@@ -159,34 +221,34 @@ class PlacementWindow:
         )
         self.ok.pack(side="right", padx=(10, 0))
         ttk.Button(footer, text="Skip label", command=self.skip).pack(side="right")
-        self.canvas.bind("<Configure>", self.draw)
+        self.canvas.bind("<Configure>", self.queue_draw)
         self.canvas.bind("<ButtonPress-1>", self.start_drag)
         self.canvas.bind("<B1-Motion>", self.drag)
         self.canvas.bind("<ButtonRelease-1>", lambda _: setattr(self, "drag_anchor", None))
-        root.bind("<Return>", lambda _: self.accept())
-        root.bind("<KP_Enter>", lambda _: self.accept())
+        self.canvas.bind("<Return>", lambda _: self.accept())
+        self.canvas.bind("<KP_Enter>", lambda _: self.accept())
         root.bind("<Escape>", lambda _: self.skip())
         for key in ("<Key-plus>", "<Key-equal>", "<KP_Add>"):
-            root.bind(key, lambda _: self.resize(0.5))
+            self.canvas.bind(key, lambda _: self.resize(0.5))
         for key in ("<Key-minus>", "<KP_Subtract>"):
-            root.bind(key, lambda _: self.resize(-0.5))
+            self.canvas.bind(key, lambda _: self.resize(-0.5))
         for key in ("<Key-r>", "<Key-R>"):
-            root.bind(key, lambda _: self.rotate())
+            self.canvas.bind(key, lambda _: self.rotate())
         for key in ("<Key-a>", "<Key-A>"):
-            root.bind(key, lambda _: self.auto())
+            self.canvas.bind(key, lambda _: self.auto())
         for key in ("<Delete>", "<BackSpace>"):
-            root.bind(key, lambda _: self.remove())
-        root.bind("<Tab>", self.next_stamp)
+            self.canvas.bind(key, lambda _: self.remove())
+        self.canvas.bind("<Control-Tab>", self.next_stamp)
         # Underside view: screen-left is +X in machine coordinates.
         for key, dx, dy in [("Left", 1, 0), ("Right", -1, 0), ("Up", 0, 1), ("Down", 0, -1)]:
-            root.bind(f"<{key}>", lambda _, dx=dx, dy=dy: self.nudge(dx * 0.5, dy * 0.5))
-            root.bind(f"<Shift-{key}>", lambda _, dx=dx, dy=dy: self.nudge(dx * 2, dy * 2))
+            self.canvas.bind(f"<{key}>", lambda _, dx=dx, dy=dy: self.nudge(dx * 0.5, dy * 0.5))
+            self.canvas.bind(f"<Shift-{key}>", lambda _, dx=dx, dy=dy: self.nudge(dx * 2, dy * 2))
         root.protocol("WM_DELETE_WINDOW", self.skip)
         center(root, 1100, 760)
         # PrusaSlicer is waiting on this window; bring it in front of the slicer.
         root.attributes("-topmost", True)
         root.lift()
-        root.after(50, root.focus_force)
+        root.after(50, self.canvas.focus_force)
 
     @property
     def placed(self):
@@ -200,7 +262,7 @@ class PlacementWindow:
         self.placements[self.selected] = value
 
     def transform(self):
-        left, bottom, right, top = self.footprint.bounds
+        left, bottom, right, top = self.bounds
         w, h = max(self.canvas.winfo_width(), 100), max(self.canvas.winfo_height(), 100)
         scale = min((w - 80) / max(right - left, 1), (h - 80) / max(top - bottom, 1))
         return scale, (left + right) / 2, (bottom + top) / 2, w / 2, h / 2
@@ -213,13 +275,13 @@ class PlacementWindow:
         scale, cx, cy, sx, sy = self.transform()
         return cx - (x - sx) / scale, cy - (y - sy) / scale
 
-    def geometry(self, geometry, fill, holes, outline=""):
+    def geometry(self, geometry, fill, holes, outline="", *, tags=()):
         for poly in polygons(geometry):
             coords = [v for x, y in poly.exterior.coords for v in self.screen(x, y)]
-            self.canvas.create_polygon(coords, fill=fill, outline=outline, width=1)
+            self.canvas.create_polygon(coords, fill=fill, outline=outline, width=1, tags=tags)
             for ring in poly.interiors:
                 coords = [v for x, y in ring.coords for v in self.screen(x, y)]
-                self.canvas.create_polygon(coords, fill=holes, outline=outline, width=1)
+                self.canvas.create_polygon(coords, fill=holes, outline=outline, width=1, tags=tags)
 
     def valid(self, index):
         placement = self.placements[index]
@@ -232,9 +294,14 @@ class PlacementWindow:
             if n != index
         )
 
-    def draw(self, _event=None):
+    def queue_draw(self, _event=None):
+        if self.redraw_pending is None:
+            self.redraw_pending = self.root.after_idle(self.draw)
+
+    def draw_static(self, w, h):
         self.canvas.delete("all")
-        w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
+        self.stamp_items.clear()
+        self.layer_items_key = None
         for x in range(16, w, 24):
             for y in range(16, h, 24):
                 self.canvas.create_oval(x, y, x + 1, y + 1, fill="#cdd6cc", outline="")
@@ -247,22 +314,68 @@ class PlacementWindow:
             for ring in poly.interiors:
                 coords = [v for x, y in ring.coords for v in self.screen(x, y)]
                 self.canvas.create_polygon(coords, fill="#ecefe9", outline="#9caca0")
-        for index, placement in enumerate(self.placements):
-            color = ACCENT if self.valid(index) else DANGER
-            self.geometry(placement.geometry, color, "#e4eae0")
-            left, bottom, right, top = placement.geometry.bounds
-            a, b = self.screen(left, bottom), self.screen(right, top)
-            if index == self.selected:
-                self.canvas.create_rectangle(*a, *b, outline=color, dash=(4, 3), width=1)
-                for x, y in [a, b, (a[0], b[1]), (b[0], a[1])]:
-                    self.canvas.create_rectangle(x - 3, y - 3, x + 3, y + 3, fill=BG, outline=color)
         scale, *_ = self.transform()
-        self.canvas.create_line(26, h - 28, 26 + 10 * scale, h - 28, fill=INK, width=2)
-        self.canvas.create_text(26, h - 40, text="10 mm", anchor="w", fill=MUTED, font=(FONT, 9))
+        raw = max(1e-9, min(90, w / 4) / scale)
+        power = 10 ** math.floor(math.log10(raw))
+        distance = max(step for step in (power, 2 * power, 5 * power) if step <= raw)
+        self.canvas.create_line(26, h - 28, 26 + distance * scale, h - 28, fill=INK, width=2)
+        self.canvas.create_text(
+            26, h - 40, text=f"{distance:g} mm", anchor="w", fill=MUTED, font=(FONT, 9)
+        )
+        self.canvas.addtag_all("static")
+
+    def draw(self, _event=None):
+        if self.redraw_pending is not None:
+            self.root.after_cancel(self.redraw_pending)
+            self.redraw_pending = None
+        size = self.canvas.winfo_width(), self.canvas.winfo_height()
+        if size != self.static_size:
+            self.draw_static(*size)
+            self.static_size = size
+        diagnostic = self.layer is not None and self.layer.current() > 0
+        visible_placements = () if diagnostic else self.placements
+        for index in self.stamp_items.keys() - set(range(len(visible_placements))):
+            self.canvas.delete(f"stamp-{index}")
+            del self.stamp_items[index]
+        self.canvas.delete("stamp-selection")
+        for index, placement in enumerate(visible_placements):
+            color = ACCENT if self.valid(index) else DANGER
+            key = placement, color
+            if self.stamp_items.get(index) != key:
+                name = f"stamp-{index}"
+                self.canvas.delete(name)
+                self.geometry(placement.geometry, color, "#e4eae0", tags=(name,))
+                self.stamp_items[index] = key
+            if index == self.selected:
+                left, bottom, right, top = placement.geometry.bounds
+                a, b = self.screen(left, bottom), self.screen(right, top)
+                self.canvas.create_rectangle(
+                    *a, *b, outline=color, dash=(4, 3), width=1, tags=("stamp-selection",)
+                )
+                for x, y in [a, b, (a[0], b[1]), (b[0], a[1])]:
+                    self.canvas.create_rectangle(
+                        x - 3,
+                        y - 3,
+                        x + 3,
+                        y + 3,
+                        fill=BG,
+                        outline=color,
+                        tags=("stamp-selection",),
+                    )
         problem = placement_problem(self.placements, self.surface)
-        warnings = placement_warnings(self.placements, self.footprint, self.settings)
+        warnings = placement_warnings(
+            self.placements, self.footprint, self.settings, extrusion_width=self.extrusion_width
+        )
         self.height_label.configure(text=f"{self.placed.height:g} mm" if self.placed else "—")
-        self.parts_label.configure(text=f"{len(self.placements)} of {self.parts} parts")
+        path_issue, affected = self.path_result() if not problem else ("", 0)
+        self.parts_label.configure(text=f"{affected} of {self.parts} parts")
+        self.refresh_islands()
+        if diagnostic:
+            self.draw_layer()
+        elif self.layer_items_key is not None:
+            self.canvas.delete("toolpaths")
+            self.layer_items_key = None
+
         if not problem:
             count = len(self.placements)
             text = "✓  Fits the solid surface" if count == 1 else f"✓  All {count} stamps fit"
@@ -277,6 +390,8 @@ class PlacementWindow:
                 "No solid area through this depth and roof. Reduce depth in Settings "
                 "and export again, or export without a stamp."
             )
+        if path_issue:
+            problem, text = path_issue, path_issue
         if not problem and warnings:
             text = "Warning: " + " ".join(warnings)
         self.status.configure(text=text, foreground=DANGER if problem or warnings else ACCENT)
@@ -287,6 +402,103 @@ class PlacementWindow:
         )
         self.ok.configure(state="disabled" if problem else "normal")
         self.remove_button.configure(state="normal" if self.placements else "disabled")
+
+    def path_result(self):
+        if self.coverage is None:
+            return "", len(self.placements)
+        key = tuple(self.placements)
+        if self.path_review is None or self.path_review[0] != key:
+            try:
+                result, count = self.coverage(self.placements)
+                self.path_review = key, "", count, result
+            except SafeSkip as exc:
+                self.path_review = key, str(exc), 0, None
+        return self.path_review[1:3]
+
+    def draw_layer(self):
+        layer = self.layer.current() - 1
+        output = (
+            self.path_review[3]
+            if self.path_review and self.path_review[0] == tuple(self.placements)
+            else None
+        )
+        key = layer, self.original.get(), id(output)
+        if self.layer_items_key == key:
+            return
+        self.layer_items_key = key
+        self.canvas.delete("toolpaths")
+        for start, end, retained in layer_toolpaths(
+            self.program, output, layer, original=self.original.get()
+        ):
+            self.canvas.create_line(
+                *self.screen(*start),
+                *self.screen(*end),
+                fill="#2b6258" if retained else "#8c392d",
+                dash=() if retained else (3, 2),
+                tags=("toolpaths",),
+            )
+        self.canvas.create_text(
+            26,
+            20,
+            anchor="w",
+            text="Toolpath diagnostic · solid: extrusion · dashed: omitted · outline: part",
+            tags=("toolpaths",),
+            fill=INK,
+            font=(FONT, 9),
+        )
+
+    def island_index(self, placement):
+        envelope = placement.geometry.envelope
+        return next(
+            (index for index, island in enumerate(self.islands) if island.covers(envelope)), None
+        )
+
+    def refresh_islands(self):
+        placed = {self.island_index(mark) for mark in self.placements}
+        selection = self.island_list.current()
+        values = []
+        for index, island in enumerate(self.islands):
+            if index in placed:
+                status = "stamp placed"
+            elif index in self.removed:
+                status = "removed"
+            elif index >= MAX_PARTS:
+                status = "beyond part limit"
+            elif self.surface.is_empty or not island.intersects(self.surface):
+                status = "too thin" if "too thin" in self.surface_problem else "no safe surface"
+            else:
+                status = "unmarked or too small"
+            values.append(f"Island {index + 1} · {status}")
+        self.island_list.configure(values=values)
+        if values:
+            self.island_list.current(max(0, selection))
+
+    def select_island(self, _event=None):
+        index = self.island_list.current()
+        for selected, mark in enumerate(self.placements):
+            if self.island_index(mark) == index:
+                self.selected = selected
+                self.draw()
+                break
+
+    def restore_island(self):
+        index = self.island_list.current()
+        if index < 0 or index in {self.island_index(mark) for mark in self.placements}:
+            return
+        try:
+            stamp = self.removed.get(index) or auto_place(
+                self.text,
+                self.surface.intersection(self.islands[index]),
+                self.settings.text_height_mm,
+                MIN_TEXT_HEIGHT_MM,
+            )
+        except SafeSkip as exc:
+            self.status.configure(text=f"Island {index + 1}: {exc}", foreground=DANGER)
+            return
+        self.removed.pop(index, None)
+        self.placements.append(stamp)
+        self.selected = len(self.placements) - 1
+        self.draw()
 
     def hit(self, x, y):
         from shapely.geometry import Point
@@ -301,6 +513,7 @@ class PlacementWindow:
         return None
 
     def start_drag(self, event):
+        self.canvas.focus_set()
         x, y = self.world(event.x, event.y)
         index = self.hit(x, y)
         if index is not None:
@@ -312,7 +525,7 @@ class PlacementWindow:
         if self.drag_anchor and self.placed:
             x, y = self.world(event.x, event.y)
             self.placed = replace(self.placed, x=x - self.drag_anchor[0], y=y - self.drag_anchor[1])
-            self.draw()
+            self.queue_draw()
 
     def nudge(self, dx, dy):
         if self.placed:
@@ -339,6 +552,9 @@ class PlacementWindow:
 
     def remove(self):
         if self.placements:
+            index = self.island_index(self.placed)
+            if index is not None:
+                self.removed[index] = self.placed
             del self.placements[self.selected]
             self.selected = max(0, min(self.selected, len(self.placements) - 1))
             self.draw()
@@ -359,7 +575,7 @@ class PlacementWindow:
         self.draw()
 
     def accept(self):
-        if not placement_problem(self.placements, self.surface):
+        if not placement_problem(self.placements, self.surface) and not self.path_result()[0]:
             self.result = None if self.demo else list(self.placements)
             self.root.destroy()
 
@@ -368,7 +584,20 @@ class PlacementWindow:
         self.root.destroy()
 
 
-def choose_placement(footprint, regions, placed, settings, material, part_id, *, demo=False):
+def choose_placement(
+    footprint,
+    regions,
+    placed,
+    settings,
+    material,
+    part_id,
+    *,
+    demo=False,
+    coverage=None,
+    program=None,
+    job_name="",
+    surface_problem="",
+):
     dpi_aware()
     try:
         root = tk.Tk()
@@ -378,7 +607,18 @@ def choose_placement(footprint, regions, placed, settings, material, part_id, *,
         ) from None
     try:
         window = PlacementWindow(
-            root, footprint, regions, placed, settings, material, part_id, demo=demo
+            root,
+            footprint,
+            regions,
+            placed,
+            settings,
+            material,
+            part_id,
+            demo=demo,
+            coverage=coverage,
+            program=program,
+            job_name=job_name,
+            surface_problem=surface_problem,
         )
         root.mainloop()
         return window.result

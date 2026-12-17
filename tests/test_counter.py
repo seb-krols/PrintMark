@@ -120,3 +120,14 @@ def test_windows_replace_retries_transient_locks(tmp_path, monkeypatch):
     monkeypatch.undo()
     assert (tmp_path / "target").read_text() == "data"
     assert len(calls) == 3
+
+
+def test_damaged_pending_schema_is_preserved_before_recovery(tmp_path):
+    path = tmp_path / "counter.json"
+    bad = b'{"next":1,"pending":{"target":"relative","after":[],"next":0}}'
+    path.write_bytes(bad)
+    with pytest.raises(SafeSkip, match="journal"):
+        with Counter(path):
+            pass
+    assert path.read_bytes() == bad
+    assert not (tmp_path / "log.csv").exists()

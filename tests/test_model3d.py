@@ -305,3 +305,99 @@ def test_fit_height_prefers_edge_clearance_and_reports_impossible_text():
     assert not any("2 mm" in warning for warning in compiled.warnings)
     with pytest.raises(ModelError, match="No text size fits"):
         fit_height(mesh, replace(stamp, text="W" * 80))
+
+
+def test_suggested_fit_checks_exact_tenth_and_searches_disjoint_ranges():
+    from dataclasses import replace
+
+    from basemark.model3d import fit_height
+
+    mesh = block()
+    stamp = front_stamp(mesh)
+    compiled = replace(compile_stamp(mesh, stamp), warnings=("Wording mentions 2 mm.",))
+    candidates = []
+
+    def validate(candidate):
+        candidates.append(candidate.height)
+        if 4.1 <= candidate.height <= 4.8 or 8.1 <= candidate.height <= 8.8:
+            return compiled
+        raise ModelError("A hole crosses the label.")
+
+    height = fit_height(mesh, stamp, validate=validate)
+    assert height == 8.8
+    assert all(round(candidate, 1) == candidate for candidate in candidates)
+    validate(replace(stamp, height=height))
+
+
+def test_fit_preserves_stale_and_empty_text_errors():
+    from basemark.model3d import fit_height
+
+    mesh = block()
+    with pytest.raises(ModelError, match="model changed"):
+        fit_height(mesh, Stamp("stale", 4, (30, 0, 15)))
+    with pytest.raises(ModelError, match="empty|1.80"):
+        fit_height(mesh, front_stamp(mesh, text=""))
+
+
+def test_sampled_remaining_wall_has_location_and_depth():
+    mesh = block(depth=1)
+    compiled = compile_stamp(mesh, front_stamp(mesh, depth=0.4))
+    finding = next(item for item in compiled.findings if item.code == "remaining_wall")
+    assert finding.value == pytest.approx(0.6)
+    assert finding.units == "mm"
+    assert finding.location[1] == pytest.approx(0)
+
+
+def test_curved_wall_reports_the_limiting_projection_sample():
+    outer = Manifold.cylinder(40, 15, 15, 96)
+    bore = Manifold.cylinder(44, 14.2, 14.2, 96).translate((0, 0, -2))
+    mesh = solid_mesh(outer - bore)
+    face, anchor = facing(mesh, (0, -1, 0), (0, -15, 20))
+    compiled = compile_stamp(mesh, Stamp(mesh.fingerprint, face, anchor, text="B80", height=3))
+    assert compiled.surface == "curved"
+    wall = next(item for item in compiled.findings if item.code == "remaining_wall")
+    point = np.array(wall.location[:2])
+    inward = -np.array(compiled.frame[3][:2])
+    projection = float(point @ inward)
+    bore_distance = -projection - np.sqrt(projection**2 - (point @ point - 14.2**2))
+    slope_cosine = -projection / np.linalg.norm(point)
+    assert wall.value == pytest.approx(bore_distance - 0.4 / slope_cosine, abs=0.015)
+
+
+def test_drape_does_not_project_onto_disconnected_foreground():
+    curved = Manifold.cylinder(40, 15, 15, 96)
+    foreground = Manifold.cube((20, 1, 25)).translate((-10, -18, 9))
+    mesh = solid_mesh(curved + foreground)
+    centers = mesh.points[mesh.faces].mean(axis=1)
+    eligible = (mesh.normals[:, 1] < -0.95) & (centers[:, 1] > -16)
+    distances = np.linalg.norm(centers - (0, -15, 20), axis=1)
+    face = int(np.argmin(np.where(eligible, distances, np.inf)))
+    anchor = tuple(map(float, centers[face]))
+    with pytest.raises(ModelError, match="disconnected surface"):
+        compile_stamp(mesh, Stamp(mesh.fingerprint, face, anchor, text="B80", height=4))
+
+
+def test_fit_handles_real_hole_between_disjoint_valid_heights():
+    from dataclasses import replace
+
+    from shapely.geometry import Point, Polygon
+
+    from basemark.model3d import fit_height
+
+    hole = Manifold.cylinder(10, 0.2, 0.2, 32).translate((23, 20, -1))
+    mesh = solid_mesh(Manifold.cube((40, 40, 8)) - hole)
+    anchor = (20, 20, 8)
+    face = next(
+        index
+        for index, normal in enumerate(mesh.normals)
+        if normal[2] > 0.999
+        and Polygon(mesh.points[mesh.faces[index]][:, :2]).covers(Point(*anchor[:2]))
+    )
+    stamp = Stamp(mesh.fingerprint, face, anchor, text="O", height=4)
+    assert compile_stamp(mesh, stamp).result.triangles
+    with pytest.raises(ModelError):
+        compile_stamp(mesh, replace(stamp, height=6))
+    assert compile_stamp(mesh, replace(stamp, height=11)).result.triangles
+    height = fit_height(mesh, stamp, maximum=11, minimum=4)
+    assert round(height, 1) == height
+    assert compile_stamp(mesh, replace(stamp, height=height)).result.triangles

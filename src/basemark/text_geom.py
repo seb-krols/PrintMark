@@ -68,10 +68,14 @@ class FlattenPen(BasePen):
         self._closePath()
 
 
-@lru_cache(maxsize=128)
-def text_polygons(text: str, height: float, mirrored: bool = True):
+def validate_label(text):
     if not text or len(text) > 80 or any(ord(c) < 32 or ord(c) > 126 for c in text):
         raise SafeSkip("label must contain 1–80 printable ASCII characters")
+
+
+@lru_cache(maxsize=128)
+def text_polygons(text: str, height: float, mirrored: bool = True):
+    validate_label(text)
     with TTFont(FONT_PATH) as font:
         glyphs = font.getGlyphSet()
         cmap = font.getBestCmap()

@@ -26,6 +26,13 @@ PART_TYPES = {
     "Gap fill",
 }
 SOLID_TYPES = PART_TYPES - {"Internal infill"}
+NON_PART_TYPES = {
+    "Custom",
+    "Skirt/Brim",
+    "Support material",
+    "Support material interface",
+    "Wipe tower",
+}
 # Only commands with known non-positional semantics are allowed after slicing starts.
 # Each entry was checked against the commands PrusaSlicer's bundled Prusa profiles emit.
 PASSIVE = {
@@ -197,6 +204,8 @@ def parse(
             raise SafeSkip(
                 f"{command} is unsupported; disable arcs/volumetric E/firmware retraction"
             )
+        if command in {"G90", "G91", "M82", "M83"} and params:
+            raise SafeSkip(f"unexpected parameters on {command} at line {index + 1}")
         if command in {"G90", "G91"}:
             xyz_relative = command == "G91"
             e_relative = None
@@ -242,6 +251,10 @@ def parse(
                     raise SafeSkip("extrusion Z disagrees with the layer annotation")
                 if not feature:
                     raise SafeSkip("missing ;TYPE annotation on a print extrusion")
+                if feature not in PART_TYPES and feature not in NON_PART_TYPES:
+                    raise SafeSkip(
+                        f"unsupported deposition feature {feature!r} at line {index + 1}"
+                    )
             # Unknown positions on initial homing/travel are never eligible for clipping.
             if retain_layers is not None and layer >= retain_layers:
                 continue

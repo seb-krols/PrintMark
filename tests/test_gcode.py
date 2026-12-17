@@ -5,13 +5,13 @@ import random
 
 import pytest
 from conftest import coupon
-from shapely.geometry import Point, box
+from shapely.geometry import LineString, Point, box
 
 from basemark.errors import SafeSkip
 from basemark.footprint import layer_footprint, placement_surfaces
 from basemark.gcode_parser import parse
 from basemark.gcode_writer import rewrite
-from basemark.placement import auto_place
+from basemark.placement import Placement, auto_place
 
 
 def reparsed(output):
@@ -247,3 +247,52 @@ def test_continuation_uses_outline_not_sparse_infill_stripes():
     placed = auto_place("(PLA)", surfaces.regions[0], 6, 4)
     assert placed.fits(surfaces.regions[0])
     assert not placed.fits(layer_footprint(program, 3))
+
+
+@pytest.mark.parametrize("mode", ["G90", "G91", "M82", "M83"])
+def test_mode_commands_refuse_parameters(gcode, mode):
+    with pytest.raises(SafeSkip, match="parameters"):
+        parse(gcode.replace("G21\n", f"G21\n{mode} X0\n", 1))
+
+
+def test_layer_diagnostic_reports_exact_writer_segments(gcode):
+    from basemark.preview import layer_toolpaths
+
+    program = parse(gcode)
+    shape = Placement("I", 6, 20, 20).geometry
+    output = rewrite(program, shape, 2, "001", stamps=[shape])
+    edited = list(layer_toolpaths(program, output, 0))
+    control = list(layer_toolpaths(program, output, 0, original=True))
+    omitted = [(start, end) for start, end, retained in edited if not retained]
+    assert omitted
+    assert all(LineString([start, end]).length > 0 for start, end in omitted)
+    assert all(retained for _, _, retained in control)
+    assert list(layer_toolpaths(program, output, 2)) == list(
+        layer_toolpaths(program, output, 2, original=True)
+    )
+
+
+def test_unknown_deposition_feature_does_not_get_ignored(gcode):
+    changed = gcode.replace(";TYPE:Skirt/Brim", ";TYPE:Future deposition feature", 1)
+    with pytest.raises(SafeSkip, match="Future deposition feature"):
+        parse(changed)
+
+
+def test_part_limit_preserves_count_of_all_25_islands():
+    from dataclasses import replace
+
+    source = parse(coupon(width=20, depth=15))
+    stride = len(source.lines) + 1
+    moves = [
+        replace(
+            move,
+            index=move.index + stride * island,
+            start=(move.start[0] + 35 * island, *move.start[1:]),
+            end=(move.end[0] + 35 * island, *move.end[1:]),
+        )
+        for island in range(25)
+        for move in source.moves
+        if move.part
+    ]
+    surfaces = placement_surfaces(replace(source, moves=moves), 2, 0)
+    assert surfaces.parts == 25 and len(surfaces.regions) == 24

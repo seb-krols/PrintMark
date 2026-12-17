@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 
 from shapely import affinity, contains_xy, prepare
 from shapely.geometry import Point, box
@@ -40,7 +41,7 @@ def interactive_placements(text, footprint, regions, settings):
     return placements
 
 
-def placement_warnings(placements, footprint, settings):
+def placement_warnings(placements, footprint, settings, *, extrusion_width=None):
     warnings = []
     if any(p.height < settings.min_text_height_mm - 1e-6 for p in placements):
         warnings.append(
@@ -53,7 +54,17 @@ def placement_warnings(placements, footprint, settings):
             f"Stamp is inside the recommended {settings.margin_mm:g} mm edge margin; "
             "edges or holes may print poorly."
         )
+    if extrusion_width is not None and narrow_strokes(placements, extrusion_width):
+        warnings.append("Some glyph strokes are narrower than one extrusion line.")
     return warnings
+
+
+def narrow_strokes(placements, extrusion_width):
+    return any(
+        glyph.buffer(-extrusion_width / 2).is_empty
+        for placement in placements
+        for glyph in polygons(placement.geometry)
+    )
 
 
 @dataclass(frozen=True)
@@ -64,7 +75,7 @@ class Placement:
     y: float
     angle: float = 0.0
 
-    @property
+    @cached_property
     def geometry(self):
         shape = text_polygons(self.text, self.height)
         shape = affinity.rotate(shape, self.angle, origin=(0, 0))

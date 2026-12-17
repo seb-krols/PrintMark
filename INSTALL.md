@@ -1,4 +1,4 @@
-## 0.10.0a1 3D preview
+## 0.10.0a2 3D preview
 
 This preview branches from 0.4 and does not replace the separate 0.9.x Windows releases.
 Use `uv run printmark-3d --demo`, or install the preview wheel into a Python 3.11+ environment.
@@ -8,6 +8,35 @@ The Linux binary is built on Arch Linux; older glibc systems may need the wheel/
 Recover valid unexported work with `printmark-3d --recover`. See [the guide](docs/3d-editor.md).
 Windows/macOS binaries and physical prints have not been qualified for this preview.
 The older Windows pilot instructions below describe the 0.4 foundation.
+
+### Separate 0.9.x pilot
+
+The preview Windows build uses **BaseMark Preview** as its own installer identity and
+program directory. Keep the pilot and its copied Prusa preset command pointed at the
+original `BaseMark\basemark.exe`. Verify the side-by-side installer on native Windows
+before distributing this preview. For desktop evaluation use the portable 3D entry point.
+
+| Artifact | 0.9.1 pilot and preview relationship |
+| --- | --- |
+| Program and preset | Both have `basemark.exe` and `basemark-desktop.exe`. The pilot also has its startup watcher. The preview has `printmark-3d.exe`. |
+| Settings | Both discover the existing BaseMark folder. The pilot writes `config_version = 2` and can include `notify`, `every_part` or `warn_unstamped`. The preview refuses these settings before record writes. An alternate config also rejects the pilot prefix and direct or hard-linked paths to its records. |
+| Counter and CSV | Default `counter.json` and `log.csv` names, journal shape and audit column names overlap. Matching headers do not establish ownership of a numbering series. |
+| Backups | The preview can back up its config, counter and log in one ZIP. Preserve the pilot's original directory and a separate copy of its records for rollback. |
+
+Evaluate the preview hook only with disposable configuration and records, or a separate
+approved numbering series. The owner must approve a field-by-field migration and a rollback
+trial before any live migration. A native Windows run still needs to confirm refusal of an occupied pilot installation folder before any payload write. The historical instructions below refer to the older
+installer and records.
+
+Proposed migration mapping, pending approval:
+
+| Pilot fields | Preview handling to verify |
+| --- | --- |
+| `enabled`, `mode`, `template`, `text_height_mm`, `min_text_height_mm`, `layers`, `margin_mm`, `material_map`, `label` | Copy the pilot's resolved values and validate the expanded label. The releases have different defaults, so comparing sparse TOML alone is insufficient. |
+| `notify`, `every_part` | Review proposed equivalents `notify_skips` and `stamp_all_parts` with the operator. |
+| `config_version`, `warn_unstamped` | Record the source schema in migration evidence. The preview has no background watcher. |
+| `counter_prefix`, `counter_digits`, `counter_next`, `counter_file`, `log_file` | Preserve the actual saved series and CSV history in the backup. Resolve any pending transaction under the owning release. Run a disposable forward and rollback trial. A separate active preview must use a different series. |
+| `allowed_commands` | Begin with the preview's own reviewed command settings. |
 
 # Install BaseMark on Windows
 
@@ -84,8 +113,8 @@ BaseMark does not package `.gcode.3mf` files.
 ## Daily use
 
 - **Placement window:** drag a stamp or use the arrow keys (Shift = 2 mm). **R** rotates,
-  **+/−** resizes, **Del** removes the selected stamp (e.g. on a sealing face), **Tab** selects
-  the next one, **Esc** skips the whole label (nothing changes, no ID used).
+  **+/−** resizes, **Del** removes the selected stamp (e.g. on a sealing face), **Ctrl+Tab** selects
+  the next one when the canvas has focus, **Esc** skips the whole label (nothing changes, no ID used).
 - **Small parts:** the window opens even if the recommended height/margin cannot be met.
   **+/−** can go below the recommended text height; **Apply with warnings** accepts those
   choices. **Add stamp** restores a removed stamp or adds one when automatic placement fails.

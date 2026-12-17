@@ -100,7 +100,17 @@ class Settings:
             raise SafeSkip("material_map must map text keys to text values")
         try:
             placeholders = set()
-            for _, key, spec, conv in string.Formatter().parse(self.template):
+            literal_size = 0
+            for literal, key, spec, conv in string.Formatter().parse(self.template):
+                if any(not 32 <= ord(char) <= 126 for char in literal):
+                    raise SafeSkip("label template literals must be printable ASCII")
+                literal_size += len(literal)
+                literal_size += {
+                    "material": 1,
+                    "date": 10,
+                    "id": self.counter_digits + len(self.counter_prefix),
+                    "prefix": len(self.counter_prefix),
+                }.get(key, 0)
                 if key is not None:
                     placeholders.add(key)
                 if key is not None and (
@@ -109,6 +119,12 @@ class Settings:
                     raise ValueError("only {material}, {id}, {date}, {prefix} are supported")
         except ValueError as exc:
             raise SafeSkip(f"invalid template: {exc}") from exc
+        if literal_size > 80:
+            raise SafeSkip("the label template already exceeds 80 characters at minimum length")
+        from .text_geom import validate_label
+
+        for value in self.material_map.values():
+            validate_label(value)
         if "material" not in placeholders:
             raise SafeSkip("template must include {material}; {id} is optional")
         return self
@@ -177,6 +193,53 @@ def notes_overrides(notes: str) -> dict:
     return result
 
 
+class PilotConfiguration(SafeSkip):
+    """The separate 0.9.x installation owns these settings and records."""
+
+
+PILOT_KEYS = {"config_version", "notify", "every_part", "warn_unstamped"}
+
+
+def protect_pilot(config: Path, settings: Settings, extra=()):
+    pilot = config_dir() / "config.toml"
+    if not pilot.is_file():
+        return
+    try:
+        foreign = tomllib.loads(pilot.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        # Settings belonging to older releases can be unreadable. Keep
+        # their known default storage paths reserved even without a prefix.
+        foreign = None
+    if foreign is None and config.resolve() == pilot.resolve():
+        return
+    if foreign is not None and not (foreign.keys() & PILOT_KEYS):
+        return
+    known = foreign or {}
+    prefix = known.get("counter_prefix", "")
+    owned = {
+        key: known[key] for key in ("counter_file", "log_file") if isinstance(known.get(key), str)
+    }
+    counter, log = Settings(**owned).paths(pilot.parent)
+    reserved = [pilot, counter, log, Path(str(counter) + ".lock"), Path(str(log) + ".lock")]
+    paths = (config, *settings.paths(config.parent), *extra)
+    for path in paths:
+        for entry in reserved:
+            try:
+                shared = path.resolve() == entry.resolve() or path.samefile(entry)
+            except FileNotFoundError:
+                shared = False
+            if shared:
+                raise PilotConfiguration(
+                    f"{entry} belongs to the separate BaseMark 0.9.x pilot. "
+                    "Use a separate preview configuration and records."
+                )
+    if foreign is not None and settings.counter_prefix == prefix:
+        raise PilotConfiguration(
+            "The preview prefix matches the separate BaseMark 0.9.x pilot. "
+            "Use a different prefix and separate records for preview work."
+        )
+
+
 def load_settings(path: Path, notes: str = "", overrides: dict | None = None) -> Settings:
     data = {}
     if path.exists():
@@ -184,12 +247,19 @@ def load_settings(path: Path, notes: str = "", overrides: dict | None = None) ->
             data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as exc:
             raise SafeSkip(f"cannot read config {path}: {exc}") from exc
+    if data.keys() & PILOT_KEYS:
+        raise PilotConfiguration(
+            f"{path} belongs to the separate BaseMark 0.9.x pilot. Open it with that release. "
+            "The preview does not migrate the pilot settings or numbering series."
+        )
     unknown = data.keys() - {f.name for f in fields(Settings)}
     if unknown:
         raise SafeSkip(f"unknown config keys: {', '.join(sorted(unknown))}")
     data.update(notes_overrides(notes))
     data.update({k: v for k, v in (overrides or {}).items() if v is not None})
-    return Settings(**data).validate()
+    settings = Settings(**data).validate()
+    protect_pilot(path, settings)
+    return settings
 
 
 def replace_file(source: str, target: Path, *, attempts: int = 20) -> None:
@@ -233,6 +303,7 @@ def atomic_write(path: Path, data: bytes, *, mode: int | None = None) -> None:
 
 
 def save_settings(path: Path, settings: Settings) -> None:
+    protect_pilot(path, settings)
     atomic_write(path, tomli_w.dumps(asdict(settings.validate())).encode("utf-8"))
 
 
@@ -278,6 +349,7 @@ def validate_paths(config: Path, settings: Settings, *extra: Path | None) -> Non
         config.parent / "last-export.json.lock",
     ]
     paths.extend(path for path in extra if path is not None)
+    protect_pilot(config, settings, paths)
     resolved = [path.resolve() for path in paths]
     if len(set(resolved)) != len(resolved):
         raise SafeSkip("input, config, counter, log, locks and reports must use different paths")

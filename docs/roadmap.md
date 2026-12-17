@@ -12,6 +12,10 @@ Remaining integration work below is planned; arc-length wrapping and shop qualif
 This supersedes the earlier brief's exclusion of Orca research and 3D marking, without
 loosening the existing G-code interpreter. The 3D path adds a separate solid-geometry kernel.
 
+The [engineering checklist](engineering-plan.md) tracks the next preview milestones and
+verification status. Production models with unknown filament assignments now require
+an explicit label choice. The sample PLA label is reserved for the 3D demo.
+
 ### Research findings
 
 - OrcaSlicer 2.5 introduced Python plugins, including scripts, pages/panels and slicing

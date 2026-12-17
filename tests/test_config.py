@@ -152,3 +152,9 @@ def test_allowed_commands_round_trip(tmp_path):
 )
 def test_unusual_filament_notes_do_not_block_export(notes):
     assert notes_overrides(notes) == {"layers": 3}
+
+
+@pytest.mark.parametrize("template", ["🔥{material}", "X" * 80 + "{material}"])
+def test_template_rejects_impossible_label_text(template):
+    with pytest.raises(SafeSkip, match="printable ASCII|80"):
+        Settings(template=template).validate()

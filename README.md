@@ -9,7 +9,7 @@ base still says what it is made of when it reaches the recycling bin.
 Built at the UBC IGEN 3D Print Shop by Sebastians Krols. PrintMark is the repository;
 BaseMark is the application.
 
-## 3D marking preview: OrcaSlicer
+## Orca 3D preview
 
 A new local editor places recessed or raised material text on 3D model surfaces **before
 slicing**: flat, vertical and inclined faces, and curved surfaces such as cylinders, domes
@@ -22,11 +22,20 @@ uv run printmark-3d /path/to/model.stl
 uv run printmark-3d /path/to/orca-project.3mf
 ```
 
-This is the 0.10.0a1 preview, branching from 0.4; the separate 0.9.x legacy work is not
+This is the 0.10.0a2 preview, branching from 0.4; the separate 0.9.x legacy work is not
 included. Source and portable build recipes include the 3D editor with local draft recovery.
 Native Windows/macOS 3D builds remain unqualified. Read the [3D editor guide](docs/3d-editor.md) for supported project types,
 text-editing persistence limits, real-slicer checks and the path to a distributable product.
 Physical print qualification remains future work.
+
+![Offline 3D editor showing one reviewed mark on a two-object project](docs/images/editor-two-object-review.png)
+
+## Prusa underside hook
+
+Use the separate `basemark` entry point for plain-text PrusaSlicer G-code. It modifies the
+temporary export from the slicer and records the job in local counter and CSV files.
+See [counter and audit recovery](docs/recovery.md) for the hook and
+[installation compatibility](INSTALL.md) for the existing 0.9.x pilot.
 
 ![Placement window: every part on the plate gets a stamp, shown as read from below](docs/images/placement.png)
 
@@ -35,6 +44,13 @@ Physical print qualification remains future work.
 > MK3 layer-height preset, 0.6 mm nozzle) is tested and stamps. Native Windows builds and
 > physical printing are **not yet qualified**. See [what still needs Windows](docs/windows-handoff.md)
 > and the [print-shop pilot checklist](docs/pilot-checklist.md).
+
+![Layer diagnostic showing retained paths and omitted extrusion on a synthetic coupon](docs/images/underside-toolpaths.png)
+
+The placement window can show actual layer paths and the unchanged control. For a saved
+SVG from a disposable export, use `--check --mode auto --preview-output preview.svg
+--preview-layer 1`. Add `--preview-original` for the control. **Ctrl+Tab** changes the
+selected stamp while the canvas has focus.
 
 ## How it works
 
@@ -71,7 +87,7 @@ Follow the [pilot checklist](docs/pilot-checklist.md) for the first day of shop 
 | Stamp a job | Export as usual; the placement window opens. **Enter** applies, including visible height/margin warnings. |
 | Skip one job | **Skip label** / **Esc**. Nothing changes and no ID is used. |
 | Skip one part on a plate | Click its stamp, then **Remove** / **Del**. |
-| Fine adjustment | Arrow keys move 0.5 mm (Shift: 2 mm), **R** rotates, **+/−** resizes, **Tab** selects the next stamp. |
+| Fine adjustment | Arrow keys move 0.5 mm (Shift: 2 mm), **R** rotates, **+/−** resizes, **Ctrl+Tab** selects the next stamp when the canvas has focus. |
 | Print an ID | **Settings → Stamp → Label template**: use `({material}) {id}`. Saved templates are preserved on upgrade. |
 | Identify a numbered part | **Settings → Find part**, type the printed ID. `?` stands in for an unreadable character (`A0?2`). |
 | Back up the records | **Settings → Identity & records → Back up records…** (ZIP of settings, counter and log). |

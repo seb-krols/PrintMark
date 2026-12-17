@@ -1,28 +1,235 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PrintMark 3D</title>
-  <link rel="stylesheet" href="./style.css">
-  <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
-  <script type="module" src="./editor.js"></script>
-</head>
-<body>
-  <header><div class="brand"><span class="logo">P<span>m</span></span><strong>PrintMark <span class="muted">3D</span></strong><span class="badge">PREVIEW</span></div><div class="header-actions"><span id="filename">No model open</span><button id="recover" class="secondary" disabled>Recover latest draft</button><label class="button secondary" for="model-file">Open model<input id="model-file" type="file" accept=".stl,.3mf" hidden></label></div></header>
-  <main>
-    <section class="workspace" aria-label="3D workspace">
-      <div class="workspace-heading"><div><h1>Mark a surface</h1><p>Place material text on flat or curved surfaces before slicing.</p></div><button id="fit" class="secondary">Fit view</button></div>
-      <div id="viewport" aria-label="Interactive 3D model"><div id="empty"><strong>Start with your model</strong><p>Open an STL or an unsliced OrcaSlicer 3MF project.</p></div><div class="view-hint">Click the model to place · Drag to orbit · Scroll to zoom · Arrows nudge · [ ] rotate · Ctrl+Z undo</div><div class="axis-label">Z ↑ &nbsp; millimetres</div></div>
-      <div class="workspace-footer"><span><i></i> Orange shows the changed geometry</span><span>Check the final sliced geometry in OrcaSlicer</span></div>
-    </section>
-    <aside>
-      <section class="panel"><div class="step">01 / MODEL</div><label for="object">Target object</label><select id="object" disabled><option>Open a model</option></select><div id="selection" class="selection">Click a surface on the model.</div></section>
-      <section class="panel"><div class="step">02 / STAMP</div><label for="material">Material</label><input id="material" value="PLA" maxlength="24" autocomplete="off"><p class="help">Check against the filament assigned in your slicer.</p><label for="text">Printed text</label><input id="text" value="(PLA)" maxlength="80" autocomplete="off"><div class="two"><div><label for="height">Text height <span>mm</span></label><div class="rotation"><input id="height" type="number" min="0.1" max="100" step="0.1" value="6"><button id="fit-size" class="secondary" title="Largest text that fits here, up to 12 mm" disabled>Fit</button></div></div><div><label for="depth">Depth <span>mm</span></label><input id="depth" type="number" min="0.05" max="10" step="0.05" value="0.4"></div></div><label for="operation">Finish</label><select id="operation"><option value="recess">Recessed into the surface</option><option value="raise">Raised above the surface</option></select></section>
-      <section class="panel"><div class="step">03 / POSITION</div><div class="two"><div><label for="offset_u">Across <span>mm</span></label><input id="offset_u" type="number" step="0.5" value="0"></div><div><label for="offset_v">Up <span>mm</span></label><input id="offset_v" type="number" step="0.5" value="0"></div></div><label for="angle">Rotation <span>degrees</span></label><div class="rotation"><input id="angle" type="number" min="-360" max="360" step="5" value="0"><button id="rotate" class="secondary" title="Rotate 90 degrees">↻ 90°</button></div></section>
-      <section class="review" aria-live="polite"><strong id="status">Choose a surface to begin</strong><ul id="warnings"></ul><p id="thickness"></p></section>
-      <div class="export-actions"><button id="export" class="primary" disabled>Export marked 3MF</button><button id="save-placement" class="secondary" disabled>Save placement</button><p>Valid placements save locally for recovery. Keep the downloaded PrintMark master for later text edits; Orca saves remove that editing data.</p></div>
-    </aside>
-  </main>
-  <footer><span>Local & offline · No account or upload service · <a href="./licenses" target="_blank" rel="noopener">Licenses</a></span><span>Flat and curved surfaces · Prototype — qualify before shop use</span></footer>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PrintMark 3D</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="importmap">
+      { "imports": { "three": "./vendor/three.module.min.js" } }
+    </script>
+    <script type="module" src="./editor.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="logo">P<span>m</span></span
+        ><strong>PrintMark <span class="muted">3D</span></strong
+        ><span class="badge">PREVIEW</span>
+      </div>
+      <div class="header-actions">
+        <span id="filename">No model open</span
+        ><button id="recover" class="secondary" disabled>
+          Recover selected draft</button
+        ><button id="open" class="secondary">Open model</button
+        ><input id="model-file" type="file" accept=".stl,.3mf" hidden />
+      </div>
+    </header>
+    <main>
+      <section class="workspace" aria-label="3D workspace">
+        <div class="workspace-heading">
+          <div>
+            <h1>Mark a surface</h1>
+            <p>
+              Place material text on flat or curved surfaces before slicing.
+            </p>
+          </div>
+          <div class="viewport-actions">
+            <label for="view-mode">View</label
+            ><select id="view-mode">
+              <option value="marked">Marked</option>
+              <option value="original">Original</option>
+              <option value="section">Section</option></select
+            ><button id="fit" class="secondary">Fit all</button
+            ><button id="fit-selection" class="secondary">Fit selected</button
+            ><button id="face-view" class="secondary">Face view</button
+            ><button id="jump-review" class="secondary">Job review</button>
+            <label><input id="isolate" type="checkbox" /> Isolate</label>
+          </div>
+        </div>
+        <div id="viewport" aria-label="Interactive 3D model" tabindex="0">
+          <div id="empty">
+            <strong>Start with your model</strong>
+            <p>Open an STL or an unsliced OrcaSlicer 3MF project.</p>
+          </div>
+          <div class="view-hint">
+            Pick the original surface · Drag to orbit · Scroll to zoom · Arrows
+            nudge · [ ] rotate · Ctrl+Z undo
+          </div>
+          <div class="axis-label" role="img" aria-label="Build axes">
+            <div id="axes" aria-hidden="true">
+              <span>X</span><span>Y</span><span>Z</span>
+            </div>
+            <span id="axis-label">millimetres</span>
+          </div>
+        </div>
+        <div class="workspace-footer">
+          <span id="view-legend"><i></i> Orange shows the changed geometry</span
+          ><span>Check the final sliced geometry in OrcaSlicer</span>
+        </div>
+      </section>
+      <aside>
+        <section class="panel">
+          <div id="draft-picker" hidden>
+            <label for="draft">Recovery drafts · contain model data</label
+            ><select id="draft"></select
+            ><button id="remove-draft" class="secondary" disabled>
+              Delete selected draft
+            </button>
+          </div>
+          <label for="object">Target object</label
+          ><select id="object" disabled>
+            <option>Open a model</option></select
+          ><label for="face-list">Surface</label
+          ><select id="face-list" disabled></select>
+          <div id="selection" class="selection">
+            Click a surface on the model.
+          </div>
+        </section>
+        <section class="panel">
+          <label for="material">Material</label
+          ><input id="material" maxlength="24" autocomplete="off" />
+          <p id="material-source" class="help"></p>
+          <label for="text-mode">Text source</label
+          ><select id="text-mode">
+            <option value="custom">Custom label</option>
+            <option value="linked">Material label</option></select
+          ><label
+            ><input id="material-confirmed" type="checkbox" /> Confirm label and
+            assigned filament</label
+          ><label for="text">Printed text</label
+          ><input id="text" maxlength="80" autocomplete="off" />
+          <div class="two">
+            <div>
+              <label for="height">Text height <span>mm</span></label>
+              <div class="rotation">
+                <input
+                  id="height"
+                  type="number"
+                  min="0.1"
+                  max="100"
+                  step="any"
+                  required
+                  value="6"
+                /><button
+                  id="fit-size"
+                  class="secondary"
+                  title="Suggest a validated text height up to 12 mm"
+                  disabled
+                >
+                  Fit
+                </button>
+              </div>
+            </div>
+            <div>
+              <label for="depth">Depth <span>mm</span></label
+              ><input
+                id="depth"
+                type="number"
+                min="0.05"
+                max="10"
+                step="any"
+                required
+                value="0.4"
+              />
+            </div>
+          </div>
+          <label for="operation">Finish</label
+          ><select id="operation">
+            <option value="recess">Recessed into the surface</option>
+            <option value="raise">Raised above the surface</option>
+          </select>
+        </section>
+        <section class="panel">
+          <div class="two">
+            <div>
+              <label for="offset_u">Across <span>mm</span></label
+              ><input
+                id="offset_u"
+                type="number"
+                step="any"
+                required
+                min="-10000"
+                max="10000"
+                value="0"
+              />
+            </div>
+            <div>
+              <label for="offset_v">Up <span>mm</span></label
+              ><input
+                id="offset_v"
+                type="number"
+                step="any"
+                required
+                min="-10000"
+                max="10000"
+                value="0"
+              />
+            </div>
+          </div>
+          <label for="angle">Rotation <span>degrees</span></label>
+          <div class="rotation">
+            <input
+              id="angle"
+              type="number"
+              min="-360"
+              max="360"
+              step="any"
+              required
+              value="0"
+            /><button id="rotate" class="secondary" title="Rotate 90 degrees">
+              ↻ 90°
+            </button>
+          </div>
+        </section>
+        <section
+          class="review"
+          id="review-panel"
+          aria-live="polite"
+          tabindex="-1"
+        >
+          <strong id="status">Choose a surface to begin</strong>
+          <p id="job-count"></p>
+          <ul id="warnings" aria-label="Job review"></ul>
+          <p id="draft-status"></p>
+          <button id="reload" class="secondary" hidden>
+            Reload current draft
+          </button>
+          <p id="thickness"></p>
+        </section>
+        <div class="export-actions">
+          <div class="edit-actions">
+            <button id="undo" class="secondary" disabled>Undo</button
+            ><button id="redo" class="secondary" disabled>Redo</button
+            ><button id="clear" class="secondary" disabled>Clear stamp</button
+            ><button id="discard" class="secondary" disabled>
+              Discard invalid edit
+            </button>
+          </div>
+          <button id="review" class="secondary" disabled>Review job</button
+          ><button id="export" class="primary" disabled>Export for Orca</button
+          ><button id="save-master" class="secondary" disabled>
+            Save editable master</button
+          ><button id="save-sidecar" class="secondary" disabled>
+            Save project sidecar</button
+          ><button id="save-placement" class="secondary" disabled>
+            Save placement
+          </button>
+          <p>
+            Valid placements save locally for recovery. Keep the downloaded
+            PrintMark master for later text edits; Orca saves remove that
+            editing data.
+          </p>
+        </div>
+      </aside>
+    </main>
+    <footer>
+      <span
+        >Local & offline · No account or upload service ·
+        <a href="./licenses" target="_blank" rel="noopener">Licenses</a></span
+      ><span
+        >Flat and curved surfaces · Prototype — qualify before shop use</span
+      >
+    </footer>
+  </body>
 </html>

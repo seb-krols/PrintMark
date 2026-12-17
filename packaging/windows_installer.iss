@@ -5,15 +5,15 @@
 #endif
 
 [Setup]
-AppId={{7DA5BD62-00DD-4859-8BDF-C64A0A4FBC70}
-AppName=BaseMark
+AppId={{7CB64BB3-74F2-4F23-943B-3528B6595EE6}
+AppName=BaseMark Preview
 AppVersion={#AppVersion}
 AppPublisher=Sebastians Krols
 AppPublisherURL=https://github.com/seb-krols/PrintMark
 ; {autopf} is %LOCALAPPDATA%\Programs for a per-user install (default, no admin
 ; rights) and Program Files when IT installs for all users (/ALLUSERS or the dialog).
-DefaultDirName={autopf}\BaseMark
-DefaultGroupName=BaseMark
+DefaultDirName={autopf}\BaseMark Preview
+DefaultGroupName=BaseMark Preview
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline
@@ -37,10 +37,23 @@ Type: filesandordirs; Name: "{app}\_internal"
 Source: "..\build\windows-payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\BaseMark Settings"; Filename: "{app}\basemark-desktop.exe"
+Name: "{group}\PrintMark 3D"; Filename: "{app}\printmark-3d.exe"
+Name: "{group}\Preview Hook Settings"; Filename: "{app}\basemark-desktop.exe"
 Name: "{group}\BaseMark Installation Guide"; Filename: "{app}\INSTALL.md"
 
-[Run]
-Filename: "{app}\basemark-desktop.exe"; Description: "Open BaseMark settings"; Flags: nowait postinstall skipifsilent
 
 ; Deliberately no UninstallDelete for AppData: preserve IDs, settings and logs.
+
+
+[INI]
+Filename: "{app}\printmark-preview-install.ini"; Section: "PrintMark"; Key: "Preview"; String: "1"; Flags: uninsdeleteentry
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if (FileExists(ExpandConstant('{app}\basemark.exe')) or
+      DirExists(ExpandConstant('{app}\_internal'))) and
+     (GetIniString('PrintMark', 'Preview', '', ExpandConstant('{app}\printmark-preview-install.ini')) <> '1') then
+    Result := 'This folder contains another BaseMark build. Choose a separate BaseMark Preview folder.';
+end;

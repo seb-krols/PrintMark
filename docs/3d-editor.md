@@ -4,7 +4,7 @@ This is a working **prototype**, separate from the existing PrusaSlicer undersid
 It adds raised or recessed text to 3D model surfaces before slicing: flat faces (vertical,
 inclined, underside) and curved or uneven surfaces such as cylinders, domes and fillets. OrcaSlicer generates the walls, infill, supports and printer instructions.
 It has not been qualified on physical prints. The portable build recipe includes the 3D
-command; native Windows/macOS builds still need testing. This 0.10.0a1 preview branches
+command; native Windows/macOS builds still need testing. This 0.10.0a2 preview branches
 from 0.4 and does not incorporate the separate 0.9.x legacy releases.
 
 ## Try it
@@ -26,33 +26,43 @@ prints the address without opening it; `--port 8787` selects a fixed port.
 2. Click the model to place the stamp. Drag to orbit, scroll to zoom, or use Fit view.
    Arrow keys nudge the stamp 0.5 mm (Shift: 5 mm), `[`/`]` rotate it 5°, and
    Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) undo and redo placement changes.
-3. Check the material against the actual slicer filament assignment. Change the text,
-   height, recess/raise operation, depth, in-plane offsets and rotation. **Fit** finds the
-   largest text height (up to 12 mm) that is valid here, preferring sizes with 2 mm edge
-   clearance and no more than 30° of surface slope under the text.
-4. Review the Boolean solid preview. Orange highlights the changed geometry. Small text,
-   edge clearance and thin remaining walls produce warnings; invalid coverage blocks export.
-5. Export a marked **Orca 3MF**. Open it in Orca, select/verify the printer, filament and
-   print profiles, and inspect the sliced result. The exported stamp is a native negative
-   part (recessed) or normal part (raised), not modified G-code.
+3. Check the filament assigned in Orca. Material-linked text uses the confirmed filament.
+   Custom labels keep their literal text when the filament field changes. The demo supplies
+   sample PLA. An STL or an ambiguous project starts with an unknown assignment.
+4. Adjust height, depth, offsets and rotation. **Fit** suggests a height from a bounded
+   search up to 12 mm and prefers clearance and lower slope. It checks the exact suggested
+   height. Review the changed surface, section and lowest sampled remaining wall.
+5. Select **Review job** to validate the whole placement set. Resolve invalid edits or use
+   **Discard invalid edit** to return to the last valid placement. Use **Clear stamp** to
+   remove a saved mark. The job summary keeps findings for other objects visible.
+6. Download an **editable master** for later changes and **Export for Orca** for slicing.
+   These options write the same native parts with different filenames. Inspect the sliced
+   result with the actual printer, filament and profile.
 
 The source file stays unchanged. An imported Orca project's existing entry contents,
 including profiles, external mesh files, painting and modifiers, are copied; only the root
 model, part configuration and PrintMark manifest are changed. The browser downloads a new
 project. New STL-based projects carry geometry, not a qualified printer profile.
 
-Each object currently has one editable PrintMark stamp. Exporting again replaces that
-stamp. Exported stamps accumulate in the editor's in-memory draft across different objects.
-Valid placements are also checkpointed locally, including before export. Export includes
-checked placements on other objects, so switching objects does not discard them.
+Each object has one editable PrintMark stamp and its own undo/redo history while the
+editor is open. Undo can return a new stamp to an empty surface. Clearing a saved stamp
+records a removal. A model open or recovery starts a new editor generation. The reviewed
+revision controls export across browser tabs. If another tab changes that revision, reload
+the current draft before editing again. A browser download is reported as requested.
+
+![Reviewed two-object job with one recessed PETG mark](images/editor-two-object-review.png)
+
+![Section view of the synthetic demo recess](images/editor-section.png)
 
 ## Editing and persistence
 
-**Recover latest draft** restores a previous session, or run `printmark-3d --recover`.
-Snapshots are atomic and separate for each session/opened model; a failed write preserves
-its previous snapshot and displays a warning. Invalid edits leave the last valid placement
-recoverable. Recovery revalidates geometry before loading, and never overwrites a source.
-Only validated placements are saved: incomplete/invalid edits and camera position are not.
+Choose a previous snapshot from **Recovery drafts** and click **Recover selected draft**,
+or run `printmark-3d --recover` for the latest. The list shows time, size, stamp count
+and unreadable files. Choose an older snapshot if the latest is damaged. The draft status
+reports checkpoint results independently of geometry validation. An invalid edit leaves
+the last accepted placement recoverable. Accepted removals survive recovery. Use
+**Delete selected draft** to explicitly remove a listed snapshot. The running session's
+checkpoint is excluded from the list.
 
 Drafts contain model data and stay on this PC under `~/.config/basemark/3d-recovery`
 (`%APPDATA%/BaseMark/3d-recovery` on Windows). `--recovery-dir PATH` chooses another folder;
@@ -62,7 +72,7 @@ start with `--recovery-dir THAT_FOLDER --recover`. Treat drafts as private model
 They are recovery files, not slicer exports. Download the marked 3MF for Orca.
 
 Local recovery protects the PrintMark session; it does not restore editing parameters
-from an Orca re-save or automatically merge model changes made there.
+from an Orca re-save by itself or automatically merge model changes made there.
 
 Reopen a **PrintMark-generated** project directly in PrintMark to restore its text and
 placement parameters. Source geometry fingerprints prevent attachment to changed meshes.
@@ -74,7 +84,29 @@ part but drops the custom `Metadata/printmark.json` entry when saving. A re-save
 still be sliced, and its part moved/resized in Orca, but it is not currently a reliable
 PrintMark text-editing master. On reimport, PrintMark detects the missing metadata. Reopen
 the original PrintMark master, or remove the old PrintMark part in Orca before adding a new
-one. Making this metadata survive native saves is a release blocker for routine shop use.
+one. For an unchanged re-save, use the verified rebinding workflow below.
+
+**Save project sidecar** downloads a project-level JSON file with units, generator,
+build transforms, fingerprints and owned part definitions. Open an exact matching copy with
+`uv run printmark-3d project.3mf --sidecar project.printmark.json`.
+
+Orca 2.5.2 re-saves the native parts with new resource IDs and part-local coordinates.
+To recover an otherwise unchanged re-save, use the original editable master and explicitly
+select each ID pair. The IDs appear in PrintMark's object list and in each archive's
+`Metadata/model_settings.config`. For a one-object pair where the original ID is 2 and the
+Orca ID is 3, use:
+
+```bash
+uv run printmark-3d resaved.3mf --rebind-from original.printmark.3mf --map-object 2=3
+```
+
+Repeat `--map-object` for every object. An optional `--sidecar` must match the original
+master. PrintMark checks the objects and parts in build coordinates, including winding,
+stamp geometry, original selected face, transform, plate and signed operation. It
+accepts differences in mesh storage order and Orca coordinate rounding. A moved,
+remeshed, shared or ambiguous part is refused. For a changed model, remove the old native
+stamp explicitly in Orca, save a new copy, and select a fresh surface in PrintMark.
+After rebinding, save a new editable master from Review job.
 
 Save placement downloads a JSON definition for scripted reproduction against the same model:
 
@@ -100,8 +132,9 @@ automatic ID reservation/auditing needs a dedicated pre-slice transaction design
 - A closed, consistently oriented STL or an Orca-style millimetre project with native
   component objects. Limits: 200,000 triangles across the project, 150 MB expanded 3MF.
 - A generic single material label is inferred only when the project has one filament type.
-  Multiple filament types leave material selection blank for explicit manager input. This
-  prototype does not infer the local filament from multi-colour painting.
+  Multiple filament types, unqualified overrides and filament painting require manual
+  confirmation. Saved legacy marks retain their original text and require acknowledgement
+  before a new export.
 - Positive parts in an object are unioned for geometric validation/preview. Their source
   meshes and per-part settings remain unchanged in the exported archive.
 - Rotated, scaled and mirrored build transforms are handled in world millimetres, then
@@ -113,6 +146,11 @@ Orca first), existing third-party negative volumes, unsupported required 3MF ext
 non-mm projects, open/non-manifold meshes, and sliced projects containing cached G-code.
 Prusa projects need a separate adapter; **do not treat the Orca 3MF output as Prusa-qualified**.
 The original PrusaSlicer G-code hook continues to work separately.
+
+Raised text is checked in build coordinates. Additions more than 0.002 mm below
+the plate or intersecting another printable object on the same recognized plate are
+blocked. A downward-facing raise warns. The slicer still needs to check printer bounds,
+supports and first-layer contact.
 
 Mesh closure, orientation, planar coverage and Boolean containment are checked, but this is
 not a certification of arbitrary self-intersecting CAD input or mechanical strength. Sampled

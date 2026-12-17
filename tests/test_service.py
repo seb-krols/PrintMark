@@ -282,3 +282,141 @@ def test_manager_still_cannot_stamp_a_through_cut(job_file, tmp_path):
         )
     assert job_file.read_bytes() == original
     assert not (tmp_path / "counter.json").exists()
+
+
+def test_pilot_configuration_blocks_preview_before_record_writes(tmp_path, capsys):
+    from basemark.__main__ import main
+
+    config = tmp_path / "config.toml"
+    config.write_text('config_version = 2\nwarn_unstamped = false\ncounter_prefix = "LAB"\n')
+    (tmp_path / "counter.json").write_text('{"next":17,"pending":{"next":18}}')
+    (tmp_path / "log.csv").write_text("existing pilot history\n")
+    source = tmp_path / "copy.gcode"
+    source.write_text("pilot export\n")
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    assert main([str(source), "--config", str(config), "--mode", "auto"]) == 0
+    assert "0.9.x pilot" in capsys.readouterr().err
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+def test_each_stamp_must_remove_extrusion_on_each_layer(job_file, tmp_path):
+    from basemark.placement import Placement
+
+    original = job_file.read_bytes()
+    valid = Placement("I", 6, 20, 20)
+    between_rows = Placement("I", 0.1, 50, 20.2)
+    with pytest.raises(SafeSkip, match="Stamp 2.*island 1.*layer 1"):
+        process(
+            job_file,
+            tmp_path / "config.toml",
+            {},
+            {},
+            choose=lambda *_: [valid, between_rows],
+        )
+    assert job_file.read_bytes() == original
+    assert not (tmp_path / "counter.json").exists()
+    assert not (tmp_path / "log.csv").exists()
+
+
+def test_two_effective_stamps_on_one_island_count_one_part(job_file, tmp_path):
+    from basemark.placement import Placement
+
+    outcome = process(
+        job_file,
+        tmp_path / "config.toml",
+        {},
+        {},
+        choose=lambda *_: [Placement("I", 6, 20, 20), Placement("I", 6, 50, 20)],
+    )
+    assert outcome.stamps == 2 and outcome.affected_parts == 1
+
+
+def test_stamp_missing_second_layer_paths_blocks_output(job_file, tmp_path):
+    import re
+
+    from basemark.placement import Placement
+
+    layers = job_file.read_text().split(";LAYER_CHANGE")
+    before, after = layers[2].split(";TYPE:Solid infill", 1)
+    # Keep this layer solid while shifting its centerlines 0.2 mm.
+    layers[2] = (
+        before
+        + ";TYPE:Solid infill"
+        + re.sub(r"Y(\d+\.\d+)", lambda word: f"Y{float(word[1]) + 0.2:.6f}", after)
+    )
+    original = ";LAYER_CHANGE".join(layers).encode()
+    job_file.write_bytes(original)
+    first_layer_only = Placement("I", 0.1, 50, 20)
+    with pytest.raises(SafeSkip, match="Stamp 2.*layer 2"):
+        process(
+            job_file,
+            tmp_path / "config.toml",
+            {},
+            {},
+            choose=lambda *_: [Placement("I", 6, 20, 20), first_layer_only],
+        )
+    assert job_file.read_bytes() == original
+    assert not (tmp_path / "counter.json").exists()
+    assert not (tmp_path / "log.csv").exists()
+
+
+@pytest.mark.parametrize("alias_path", [False, True])
+def test_separate_preview_cannot_reuse_pilot_prefix_or_records(tmp_path, monkeypatch, alias_path):
+    import os
+
+    import basemark.config as config_module
+
+    pilot = tmp_path / "pilot"
+    pilot.mkdir()
+    monkeypatch.setattr(config_module, "config_dir", lambda: pilot)
+    (pilot / "config.toml").write_text('config_version = 2\ncounter_prefix = "LAB"\n')
+    (pilot / "counter.json").write_text('{"next":17,"pending":null}')
+    (pilot / "log.csv").write_text("existing pilot bytes\n")
+    preview = tmp_path / "preview"
+    preview.mkdir()
+    settings = preview / "config.toml"
+    if alias_path:
+        os.link(pilot / "counter.json", preview / "counter.json")
+        settings.write_text('counter_prefix = "OTHER"\n')
+    else:
+        settings.write_text('counter_prefix = "LAB"\n')
+    source = preview / "copy.gcode"
+    source.write_text(coupon())
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    with pytest.raises(SafeSkip, match="0.9.x pilot"):
+        process(source, settings, {"mode": "auto"}, {})
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+
+def test_svg_layer_diagnostic_shows_exact_edited_and_control_paths(job_file, tmp_path):
+    import xml.etree.ElementTree as ET
+
+    edited = tmp_path / "edited.svg"
+    control = tmp_path / "control.svg"
+    before = job_file.read_bytes()
+    for output, arguments in ((edited, []), (control, ["--preview-original"])):
+        assert (
+            main(
+                [
+                    str(job_file),
+                    "--check",
+                    "--config",
+                    str(tmp_path / "check.toml"),
+                    "--mode",
+                    "auto",
+                    "--preview-output",
+                    str(output),
+                    "--preview-layer",
+                    "1",
+                    *arguments,
+                ]
+            )
+            == 0
+        )
+    ns = {"svg": "http://www.w3.org/2000/svg"}
+    assert ET.parse(edited).findall("svg:line[@stroke-dasharray]", ns)
+    original = ET.parse(control)
+    assert original.findall("svg:line", ns)
+    assert not original.findall("svg:line[@stroke-dasharray]", ns)
+    assert all(float(line.get("x1")) < 0 for line in original.findall("svg:line", ns))
+    assert job_file.read_bytes() == before

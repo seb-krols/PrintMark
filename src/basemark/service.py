@@ -19,11 +19,12 @@ from .config import (
 from .counter import Counter, digest
 from .env import job_from, metadata
 from .errors import SafeSkip
-from .footprint import placement_surfaces
+from .footprint import placement_surfaces, polygons
 from .gcode_parser import parse
 from .gcode_writer import rewrite
 from .placement import auto_place_all, interactive_placements, placement_problem
 from .preview import svg_preview
+from .text_geom import validate_label
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class Outcome:
     changed_moves: int = 0
     stamps: int = 0
     parts: int = 0
+    affected_parts: int = 0
 
 
 def read_gcode(path: Path) -> tuple[bytes, str]:
@@ -61,6 +63,8 @@ def process(
     *,
     dry_run: bool = False,
     preview: Path | None = None,
+    preview_layer: int | None = None,
+    preview_original: bool = False,
     choose=None,
 ) -> Outcome:
     if overrides.get("enabled") is False:
@@ -68,6 +72,8 @@ def process(
     original, text = read_gcode(path)
     notes = env.get("SLIC3R_FILAMENT_NOTES", metadata(text).get("FILAMENT_NOTES", ""))
     settings = load_settings(config, notes, overrides)
+    if preview_layer is not None and not 1 <= preview_layer <= settings.layers + 1:
+        raise SafeSkip("Choose a diagnostic layer from 1 through the stamp roof.")
     if not settings.enabled:
         return Outcome("disabled", "BaseMark is off; file unchanged.")
     job = job_from(env, text, settings, str(path))
@@ -87,6 +93,7 @@ def process(
         allow_empty=interactive,
     )
     footprint, surface = surfaces.footprint, union_all(surfaces.regions)
+    islands = sorted(polygons(footprint), key=lambda island: island.area, reverse=True)
     counter_path, log_path = settings.paths(config.parent)
     validate_paths(config, settings, path, preview)
     require_local_storage(config, settings)
@@ -101,25 +108,57 @@ def process(
             prefix=settings.counter_prefix,
             date=now.date().isoformat(),
         )
+        validate_label(label)
         if interactive:
             placed = interactive_placements(label, footprint, surfaces.regions, settings)
         else:
             placed = auto_place_all(
                 label, surfaces.regions, settings.text_height_mm, settings.min_text_height_mm
             )
+
+        def check_paths(placements):
+            stamps = [placement.geometry for placement in placements]
+            owners = [
+                next(i for i, island in enumerate(islands, 1) if island.covers(stamp.envelope))
+                for stamp in stamps
+            ]
+            output = rewrite(program, union_all(stamps), settings.layers, part_id, stamps=stamps)
+            for stamp, (owner, depths) in enumerate(zip(owners, output.coverage, strict=True), 1):
+                for layer, removed in enumerate(depths, 1):
+                    if removed <= 0:
+                        raise SafeSkip(
+                            f"Stamp {stamp} on island {owner} removes no extrusion "
+                            f"in layer {layer}."
+                        )
+            return output, len(set(owners))
+
         if interactive:
             if choose is None:
                 from .popup import choose_placement
 
-                choose = choose_placement
-            placed = choose(footprint, surfaces.regions, placed, settings, job.material, part_id)
+                placed = choose_placement(
+                    footprint,
+                    surfaces.regions,
+                    placed,
+                    settings,
+                    job.material,
+                    part_id,
+                    coverage=check_paths,
+                    program=program,
+                    job_name=job.output_name,
+                    surface_problem=surfaces.problem,
+                )
+            else:
+                placed = choose(
+                    footprint, surfaces.regions, placed, settings, job.material, part_id
+                )
             if not placed:
                 return Outcome("skipped", "Label skipped; file unchanged, no ID consumed.")
         problem = placement_problem(placed, surface)
         if problem:
             raise SafeSkip(problem)
-        output = rewrite(program, union_all([p.geometry for p in placed]), settings.layers, part_id)
-        where = f" on {len(placed)} of {surfaces.parts} parts" if surfaces.parts > 1 else ""
+        output, affected = check_paths(placed)
+        where = f" on {affected} of {surfaces.parts} parts" if surfaces.parts > 1 else ""
         smallest = min(p.height for p in placed)
         summary = Outcome(
             "stamped",
@@ -130,10 +169,20 @@ def process(
             output.changed_moves,
             len(placed),
             surfaces.parts,
+            affected,
         )
         with counter.guard_id(log_path, part_id):
             if preview:
-                atomic_write(preview, svg_preview(footprint, surface, placed).encode("utf-8"))
+                diagnostic = svg_preview(
+                    footprint,
+                    surface,
+                    placed,
+                    program=program,
+                    output=output,
+                    layer=preview_layer - 1 if preview_layer is not None else None,
+                    original=preview_original,
+                )
+                atomic_write(preview, diagnostic.encode("utf-8"))
             if dry_run:
                 return replace(
                     summary,
@@ -163,12 +212,23 @@ def process(
             except OSError as exc:
                 # A directory fsync can fail AFTER os.replace has committed the file.
                 # Distinguish that case from failure before replacement.
-                if path.read_bytes() == encoded:
+                try:
+                    observed = path.read_bytes()
+                except OSError:
+                    observed = None
+                if observed == encoded:
                     return replace(
                         summary,
                         status="stamped-pending-audit",
                         message=f"Stamped {label}; write durability/audit recovery pending "
                         f"({exc}). See docs/recovery.md.",
+                    )
+                if observed != original:
+                    return replace(
+                        summary,
+                        status="verify-output",
+                        message=f"Verify output manually: write state is uncertain ({exc}). "
+                        "The audit journal is preserved.",
                     )
                 counter.recover()
                 raise

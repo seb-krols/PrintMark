@@ -5,13 +5,16 @@ import os
 import subprocess
 import sys
 import tkinter as tk
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from datetime import date
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from .audit import backup_records, find_records, format_records
 from .config import (
+    PilotConfiguration,
     Settings,
+    atomic_write,
     config_dir,
     load_settings,
     require_local_storage,
@@ -27,7 +30,11 @@ from .ui_common import ACCENT, FONT, MUTED, brand, center, dpi_aware, style
 class SettingsWindow:
     def __init__(self, root, path: Path):
         self.root, self.path = root, path
-        self.settings = load_settings(path)
+        try:
+            self.settings = load_settings(path)
+        except SafeSkip as exc:
+            self.settings_error(exc)
+            return
         self.values = {}
         root.title("BaseMark · Lab settings")
         root.minsize(720, 650)
@@ -91,7 +98,7 @@ class SettingsWindow:
         self.field(identity, 0, "counter_prefix", "Computer prefix")
         self.field(identity, 1, "counter_digits", "ID digits")
         self.field(identity, 2, "counter_next", "Next ID number")
-        self.values["counter_next"].set(str(self.read_next()))
+        self.update_next(self.read_next())
         self.field(identity, 3, "counter_file", "Counter file")
         self.field(identity, 4, "log_file", "CSV log file")
         self.field(identity, 5, "material_map", "Material aliases (JSON)")
@@ -110,10 +117,122 @@ class SettingsWindow:
         ttk.Button(records_actions, text="Open records folder", command=self.open_folder).pack(
             side="left", padx=10
         )
+        ttk.Button(records_actions, text="Advance Next ID…", command=self.advance).pack(side="left")
+        self.example = ttk.Label(general, foreground=MUTED, wraplength=550)
+        self.example.grid(row=10, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        for key in ("template", "counter_next", "counter_digits", "counter_prefix"):
+            self.values[key].trace_add("write", lambda *_: self.show_example())
+        self.show_example()
         self.integration(integration)
         self.diagnostics(diagnostics)
         self.records(records)
         center(root, 860, 760)
+
+    def settings_error(self, error):
+        self.root.title("BaseMark · Settings unavailable")
+        style(self.root)
+        panel = ttk.Frame(self.root, padding=24)
+        panel.pack(fill="both", expand=True)
+        ttk.Label(panel, text="Settings could not be read", style="Heading.TLabel").pack(anchor="w")
+        ttk.Label(panel, text=f"{self.path}\n{error}", wraplength=580).pack(anchor="w", pady=12)
+        if self.path.is_file():
+            ttk.Button(panel, text="Copy settings to backup…", command=self.copy_bad_settings).pack(
+                anchor="w", pady=4
+            )
+            if not isinstance(error, PilotConfiguration):
+                ttk.Button(
+                    panel, text="Repair from a valid settings file…", command=self.repair
+                ).pack(anchor="w", pady=4)
+        ttk.Button(panel, text="Close", command=self.root.destroy).pack(anchor="w", pady=10)
+        center(self.root, 660, 300)
+
+    def copy_bad_settings(self):
+        backup = filedialog.asksaveasfilename(parent=self.root, initialfile="config.backup.toml")
+        if not backup:
+            return
+        try:
+            original = self.path.read_bytes()
+            with Path(backup).open("xb") as stream:
+                stream.write(original)
+            return original
+        except OSError as exc:
+            messagebox.showerror("Backup failed", str(exc), parent=self.root)
+
+    def repair(self):
+        replacement = filedialog.askopenfilename(parent=self.root, title="Choose valid settings")
+        if not replacement:
+            return
+        try:
+            selected = Path(replacement)
+            candidate = selected.read_bytes()
+            load_settings(selected)
+            if selected.read_bytes() != candidate:
+                raise SafeSkip("The replacement changed during validation.")
+            if not messagebox.askyesno(
+                "Repair settings",
+                "Back up and replace the unreadable settings file?",
+                parent=self.root,
+            ):
+                return
+            original = self.copy_bad_settings()
+            if original is None:
+                return
+            if self.path.read_bytes() != original:
+                raise SafeSkip("Settings changed during repair. Open Settings again.")
+            atomic_write(self.path, candidate)
+            for widget in self.root.winfo_children():
+                widget.destroy()
+            self.__init__(self.root, self.path)
+        except (OSError, SafeSkip) as exc:
+            messagebox.showerror("Repair failed", str(exc), parent=self.root)
+
+    def update_next(self, value):
+        self.displayed_next = str(value)
+        self.values["counter_next"].set(self.displayed_next)
+
+    def show_example(self):
+        try:
+            prefix = self.values["counter_prefix"].get()
+            part_id = prefix + str(int(self.values["counter_next"].get())).zfill(
+                min(12, int(self.values["counter_digits"].get()))
+            )
+            label = (
+                self.values["template"]
+                .get()
+                .format(material="PETG", id=part_id, prefix=prefix, date=date.today().isoformat())
+            )
+            self.example.configure(text=f"Example label · {label[:80]}")
+        except (ValueError, KeyError, IndexError, AttributeError):
+            self.example.configure(text="Enter a valid label template for a sample.")
+
+    def advance(self):
+        try:
+            saved = load_settings(self.path)
+            if any(
+                self.values[key].get() != getattr(saved, key)
+                for key in ("counter_file", "log_file", "counter_prefix")
+            ):
+                raise SafeSkip(
+                    "Save the numbering series and record paths before advancing Next ID."
+                )
+            desired = int(self.values["counter_next"].get())
+            if not 1 <= desired <= 999_999_999_999:
+                raise SafeSkip("Next ID is outside the supported range.")
+            if not messagebox.askyesno(
+                "Advance Next ID",
+                f"Advance the saved numbering series to {desired}?",
+                parent=self.root,
+            ):
+                return
+            validate_paths(self.path, saved)
+            require_local_storage(self.path, saved)
+            counter_path, _ = saved.paths(self.path.parent)
+            with Counter(counter_path, saved.counter_next, recover=False) as counter:
+                counter.reset(desired)
+                self.update_next(counter.next)
+            self.feedback.configure(text=f"Next ID advanced to {desired}.", foreground=ACCENT)
+        except (OSError, ValueError, SafeSkip) as exc:
+            messagebox.showerror("Next ID unchanged", str(exc), parent=self.root)
 
     def read_next(self) -> int:
         counter_path, _ = self.settings.paths(self.path.parent)
@@ -337,7 +456,7 @@ class SettingsWindow:
             counter_path, _ = settings.paths(self.path.parent)
             with Counter(counter_path, settings.counter_next, recover=False) as counter:
                 counter.recover_from(Path(selected))
-                self.values["counter_next"].set(str(counter.next))
+                self.update_next(counter.next)
             messagebox.showinfo(
                 "Recovery complete",
                 "Audit recorded and counter advanced. G-code was not changed.",
@@ -348,10 +467,14 @@ class SettingsWindow:
 
     def save(self):
         try:
+            if self.values["counter_next"].get() != self.displayed_next:
+                raise SafeSkip("Use Advance Next ID to change the counter separately.")
             data = asdict(self.settings)
             for key, variable in self.values.items():
                 value = variable.get()
-                if key in {"layers", "counter_digits", "counter_next"}:
+                if key == "counter_next":
+                    continue
+                if key in {"layers", "counter_digits"}:
                     value = int(value)
                 elif key in {"text_height_mm", "min_text_height_mm", "margin_mm"}:
                     value = float(value)
@@ -365,15 +488,21 @@ class SettingsWindow:
             counter_path, _ = settings.paths(self.path.parent)
             validate_paths(self.path, settings)
             require_local_storage(self.path, settings)
-            # Never recover a pending journal from here: that is an explicit Diagnostics step.
-            with Counter(counter_path, recover=False) as counter:
-                if settings.counter_next < counter.next:
-                    raise ValueError(
-                        f"Next ID must be at least {counter.next}; it cannot go backwards."
-                    )
-                if settings.counter_next != counter.next:
-                    counter.reset(settings.counter_next)
+            old_counter, old_log = self.settings.paths(self.path.parent)
+            if counter_path != old_counter:
+                if settings.counter_prefix == self.settings.counter_prefix and (
+                    old_counter.exists() or old_log.exists()
+                ):
+                    raise SafeSkip("Choose a distinct prefix for the new counter file.")
+                with Counter(old_counter, self.settings.counter_next, recover=False) as old:
+                    if old.state.get("pending"):
+                        raise SafeSkip(
+                            "Resolve the pending audit before changing the counter path."
+                        )
+                settings = replace(settings, counter_next=1)
+            with Counter(counter_path, settings.counter_next, recover=False) as counter:
                 save_settings(self.path, settings)
+                self.update_next(counter.next)
             self.settings = settings
             self.feedback.configure(text="Saved. Applies to your next export.", foreground=ACCENT)
         except Exception as exc:

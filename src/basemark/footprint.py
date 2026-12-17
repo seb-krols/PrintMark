@@ -9,11 +9,14 @@ from .errors import SafeSkip
 from .gcode_parser import SOLID_TYPES, Program
 
 
-def layer_footprint(program: Program, layer: int, *, solid_only: bool = False):
+def layer_footprint(program: Program, layer: int, *, solid_only: bool = False, features=None):
     moves = [
         m
         for m in program.moves
-        if m.layer == layer and m.part and (not solid_only or m.feature in SOLID_TYPES)
+        if m.layer == layer
+        and m.part
+        and (not solid_only or m.feature in SOLID_TYPES)
+        and (features is None or m.feature in features)
     ]
     if not moves:
         raise SafeSkip(f"no {'solid ' if solid_only else ''}part paths in layer {layer + 1}")
@@ -81,9 +84,31 @@ def placement_surfaces(
     except SafeSkip as exc:
         return unavailable(str(exc))
     try:
+        deposited = layer_footprint(program, layers + 1)
+        outlines = [Polygon(part.exterior) for part in polygons(deposited)]
+        sparse_samples = [
+            LineString([move.start[:2], move.end[:2]]).interpolate(0.5, normalized=True)
+            for move in program.moves
+            if move.layer == layers + 1 and move.part and move.feature == "Internal infill"
+        ]
+        # Extend a closed outline only when there is affirmative sparse infill
+        # evidence inside it. Pocket floors are excluded by the roof's top skin.
         above = union_all(
-            [Polygon(p.exterior) for p in polygons(layer_footprint(program, layers + 1))]
+            [
+                deposited,
+                *(
+                    outline
+                    for outline in outlines
+                    if any(outline.contains(sample) for sample in sparse_samples)
+                ),
+            ]
         )
+        if any(
+            move.part and move.layer == layers and move.feature == "Top solid infill"
+            for move in program.moves
+        ):
+            exposed = layer_footprint(program, layers, features={"Top solid infill"})
+            above = above.difference(exposed)
     except SafeSkip:
         above = None
     regions, thin = [], 0

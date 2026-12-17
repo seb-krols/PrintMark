@@ -11,6 +11,8 @@ import csv
 import hashlib
 import io
 import json
+import math
+import re
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -54,9 +56,12 @@ class Counter:
                 if (
                     not isinstance(self.state, dict)
                     or type(self.state.get("next")) is not int
-                    or self.state["next"] < 1
+                    or not 1 <= self.state["next"] <= 1_000_000_000_000
+                    or self.state.keys() - {"next", "pending"}
                 ):
                     raise SafeSkip("counter state is invalid; restore its backup")
+            if self.state.get("pending") is not None:
+                self.validate_journal(self.state["pending"])
             self.state["next"] = max(self.minimum, self.state["next"])
             if self.auto_recover:
                 self.recover()
@@ -74,6 +79,68 @@ class Counter:
 
     def save(self):
         atomic_write(self.path, json.dumps(self.state, indent=2).encode("utf-8"))
+
+    def validate_journal(self, pending):
+        def invalid():
+            raise SafeSkip("The export journal is damaged or from another version; preserve it.")
+
+        def is_digest(value):
+            return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+        if not isinstance(pending, dict) or set(pending) != {
+            "target",
+            "before",
+            "after",
+            "row",
+            "log",
+            "next",
+        }:
+            invalid()
+        for key in ("target", "log"):
+            path = pending[key]
+            if not isinstance(path, str) or "\0" in path or not Path(path).is_absolute():
+                invalid()
+        if (
+            len(
+                {
+                    Path(pending["target"]).resolve(),
+                    Path(pending["log"]).resolve(),
+                    self.path.resolve(),
+                }
+            )
+            != 3
+        ):
+            invalid()
+        if (
+            not is_digest(pending["before"])
+            or not is_digest(pending["after"])
+            or pending["before"] == pending["after"]
+            or type(pending["next"]) is not int
+            or not 2 <= pending["next"] <= self.next + 1
+            or pending["next"] > 1_000_000_000_000
+        ):
+            invalid()
+        row = pending["row"]
+        if not isinstance(row, dict) or set(row) != set(LOG_FIELDS):
+            invalid()
+        for key, value in row.items():
+            if key in {"layers", "text_height_mm", "removed_filament_mm"}:
+                if value == "":  # legacy records can omit optional audit measurements
+                    continue
+                try:
+                    number = float(value)
+                except (TypeError, ValueError):
+                    invalid()
+                if type(value) is bool or not math.isfinite(number) or number < 0:
+                    invalid()
+                if key == "layers" and number not in {1, 2, 3}:
+                    invalid()
+            elif not isinstance(value, str) or "\0" in value:
+                invalid()
+        if not row["id"].strip() or not row["transaction"].strip():
+            invalid()
+        if row["sha256"] and row["sha256"] != pending["after"]:
+            invalid()
 
     def recover(self):
         pending = self.state.get("pending")
@@ -119,7 +186,7 @@ class Counter:
     def prepare(self, target: Path, original: bytes, output: bytes, row: dict, log: Path):
         if self.state.get("pending"):
             raise SafeSkip("recover the pending export before preparing another stamp")
-        self.state["pending"] = {
+        pending = {
             "target": str(target.resolve()),
             "before": digest(original),
             "after": digest(output),
@@ -127,6 +194,8 @@ class Counter:
             "log": str(log.resolve()),
             "next": self.next + 1,
         }
+        self.validate_journal(pending)
+        self.state["pending"] = pending
         self.save()
 
     def audit_lock(self, log: Path):
