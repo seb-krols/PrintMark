@@ -27,21 +27,22 @@ are answered in one email.
 
 ## The monthly limit and license keys
 
-Without a license key, BaseMark stamps up to **100 exports per calendar month** on a PC.
-Near the end, the *Stamped* notice counts down the stamps left. After the 100th, exports are
+Without a license key, BaseMark stamps up to **30 exports per calendar month** on a PC.
+A plate with several parts counts once, and labels made in the 3D editor do not count.
+Near the end, the *Stamped* notice counts down the stamps left. After the 30th, exports are
 still saved, but **unchanged and without a label**, and the notice says whom to contact.
 Stamping starts again on the 1st of the next month.
 
 A **license key** removes the limit. Keys are:
 
-- **free** for noncommercial groups that need more than 100 stamps a month (a busy school
+- **free** for noncommercial groups that need more than 30 stamps a month (a busy school
   print shop, a student team before a competition);
 - **paid** for commercial use; the key comes with a written commercial license.
 
 Ask for a key at **sebastians.krols@gmail.com** with your organisation, what you print, and
 roughly how many exports a month. To enter it, open BaseMark → **Advanced → License → Enter
 license key…** (or run `basemark.exe --license-key KEY`). The **Overview** and **Advanced**
-pages always show the current state, e.g. *Free use: 37 of 100 stamped exports this month*.
+pages always show the current state, e.g. *Free use: 12 of 30 stamped exports this month*.
 
 The limit is a reminder, not copy protection: BaseMark's source is readable and the check
 runs on your PC. Removing or working around it does not change what the license allows.
@@ -53,7 +54,7 @@ Nothing is sent anywhere; the count is a small file (`usage.json`) next to the s
 make or sort those parts.
 
 **Our university print shop charges students for material.** Recovering costs for a
-noncommercial institution is fine under the license. If you need more than 100 stamps a month,
+noncommercial institution is fine under the license. If you need more than 30 stamps a month,
 ask for a free key.
 
 **Can I change the code?** Yes, for noncommercial purposes. Keep the `Required Notice` line

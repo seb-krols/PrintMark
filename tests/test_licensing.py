@@ -62,7 +62,7 @@ def test_keys_round_trip_and_reject_tampering():
 
 def test_status_free_licensed_expired_and_invalid(tmp_path):
     today = date(2026, 10, 28)
-    assert status(tmp_path, today).describe() == "Free use: 0 of 100 stamped exports this month"
+    assert status(tmp_path, today).describe() == "Free use: 0 of 30 stamped exports this month"
     (tmp_path / licensing.KEY_FILE).write_text(
         make_key(SECRET, "Lab", "commercial", date(2026, 10, 1), "k2")
     )
@@ -92,7 +92,7 @@ def test_limit_leaves_exports_unchanged_and_a_key_lifts_it(job_file, tmp_path, m
         json.dumps({"month": licensing.month(), "stamped": licensing.FREE_PER_MONTH})
     )
     original = job_file.read_bytes()
-    with pytest.raises(SafeSkip, match="free limit of 100"):
+    with pytest.raises(SafeSkip, match="free limit of 30"):
         process(job_file, config, {"mode": "auto"}, {})
     assert job_file.read_bytes() == original
     assert process(job_file, config, {"mode": "auto"}, {}, dry_run=True).status == "preview"
@@ -107,7 +107,7 @@ def test_countdown_before_the_limit(job_file, tmp_path):
         json.dumps({"month": licensing.month(), "stamped": licensing.FREE_PER_MONTH - left})
     )
     result = process(job_file, tmp_path / "config.toml", {"mode": "auto"}, {})
-    assert result.message.endswith(f"{left - 1} of 100 free stamps left this month.")
+    assert result.message.endswith(f"{left - 1} of 30 free stamps left this month.")
     tone, title, _ = texts("stamped", result.message)
     assert (tone, title) == ("ok", "Stamped PLA")
 

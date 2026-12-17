@@ -8,7 +8,7 @@ certificate of print quality or blanket firmware compatibility.
 The first version with underside labels and the 3D editor together. The 3D previews' own
 record is in [verification-3d.md](verification-3d.md).
 
-- 388 automated tests passed in the release build. The 9 that need a real slicer were run
+- 391 automated tests passed in the release build. The 9 that need a real slicer were run
   separately: 7 of 7 with OrcaSlicer 2.5.2 (3D labels imported, resaved and sliced) and 2 of 2
   with PrusaSlicer 2.7.4 (the tests were written for 2.8.1).
 - 7 of 7 Chromium tests of the 3D editor passed, and 1 more against the packaged
@@ -16,6 +16,18 @@ record is in [verification-3d.md](verification-3d.md).
 - Installer, with a separate app ID so the PC's real BaseMark stayed untouched: install, stamp,
   3D editor, settings window, reinstall and uninstall. Upgrading 0.9.2 to 0.10.0b1 in place
   kept the settings and log, and the counter continued from 001 to 002.
+- Three awkward shapes went through the packaged apps, PrusaSlicer 2.7.4 with the stock MK4IS
+  0.15 mm STRUCTURAL profile (underside, `PLA`) and OrcaSlicer 2.5.2 (3D, `B80`). The sliced
+  files were measured, not printed:
+
+  | Shape | Underside label | 3D label |
+  | --- | --- | --- |
+  | Tube, 1.6 mm wall | No room: refused, file unchanged | Recessed 0.4 mm around the curve, wall stays closed; 1.5 mm deep is refused |
+  | 45° wedge with a pocket underneath | Placed beside the pocket; 2 and 3 layers deep, next layer closed | Raised on the slope; too large a text is refused |
+  | 0.65 mm plate with two holes | 2 layers stamped, layers above unchanged; 3 layers refused | Recessed 0.3 mm in the top, no plastic in the letters, layers below closed; cutting through is refused |
+
+- Found with the tube and fixed: a 1.5 mm deep label was accepted with only 0.1 mm of wall
+  behind it, and OrcaSlicer printed the letters as holes.
 - Found and fixed while testing: the background check could crash when told to stop, or quit
   while starting if BaseMark looked at it at that moment; two exports of the same 3D label
   could differ in their stored time.

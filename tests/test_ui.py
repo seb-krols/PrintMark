@@ -279,7 +279,7 @@ def test_license_card_and_key_entry(root, tmp_path, monkeypatch):
     monkeypatch.setattr(licensing, "PUBLIC_KEY", licensing.public_key(secret))
     app = SettingsWindow(root, tmp_path / "config.toml")
     root.update()
-    assert app.license_line.cget("text").startswith("Free use: 0 of 100")
+    assert app.license_line.cget("text").startswith("Free use: 0 of 30")
     key = licensing.make_key(secret, "Print Lab", "commercial", None, "t1")
     monkeypatch.setattr(simpledialog, "askstring", lambda *a, **k: key)
     app.enter_key()

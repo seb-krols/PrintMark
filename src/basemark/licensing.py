@@ -26,8 +26,8 @@ from filelock import FileLock
 from .config import atomic_write
 
 CONTACT = "sebastians.krols@gmail.com"
-FREE_PER_MONTH = 100
-HEADS_UP = 20  # the stamped notice starts counting down this many exports before the limit
+FREE_PER_MONTH = 30  # about one a day: room for a hobbyist, days of work for a print farm
+HEADS_UP = 10  # the stamped notice starts counting down this many exports before the limit
 KEY_FILE = "license.key"
 USAGE_FILE = "usage.json"
 PREFIX = "BASEMARK-1"

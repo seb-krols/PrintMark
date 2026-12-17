@@ -36,6 +36,12 @@ MAX_REFINEMENT = 4
 MAX_STAMP_TRIANGLES = 150_000
 
 
+# Behind a recess. Less than one layer prints in no orientation; less than one line of a
+# 0.4 mm nozzle can leave holes in a side wall (seen in an OrcaSlicer slice of a tube).
+THINNEST_WALL = 0.2
+THIN_WALL = 0.4
+
+
 class ModelError(ValueError):
     """An unsupported model or placement; the source is never repaired silently."""
 
@@ -685,6 +691,11 @@ def compile_stamp(mesh: Mesh, stamp: Stamp, *, timings=None) -> CompiledStamp:
         )
     limiting_sample = int(np.argmin(remaining))
     remaining_mm = float(remaining[limiting_sample])
+    if stamp.operation == "recess" and remaining_mm < THINNEST_WALL - 1e-6:
+        raise ModelError(
+            f"Only {remaining_mm:.2f} mm of wall would remain behind the letters, too thin to "
+            "print: they would go right through. Reduce the depth or choose a thicker place."
+        )
     findings.append(
         Finding(
             "remaining_wall",
@@ -694,7 +705,12 @@ def compile_stamp(mesh: Mesh, stamp: Stamp, *, timings=None) -> CompiledStamp:
             tuple(map(float, samples[limiting_sample])),
         )
     )
-    if remaining_mm < 1:
+    if stamp.operation == "recess" and remaining_mm < THIN_WALL:
+        warnings.append(
+            f"Only {remaining_mm:.2f} mm of wall remains behind the letters. On a side wall that "
+            "is thinner than a printed line; check the slicer preview for holes."
+        )
+    elif remaining_mm < 1:
         warnings.append("Less than 1 mm of wall remains at a sampled point.")
     if timings is not None:
         now = perf_counter()

@@ -272,12 +272,12 @@ anyone may read, use and change the code, but not to make money with it.
 | Who | Cost | What to do |
 | --- | --- | --- |
 | Hobbyists, makers, clubs | Free | Just install it. |
-| Student groups and design teams | Free | Just install it; ask for a free key if 100 stamps a month is not enough. |
+| Student groups and design teams | Free | Just install it; ask for a free key if 30 stamps a month is not enough. |
 | Schools, universities, makerspaces, charities, public bodies (noncommercial work) | Free | As above. |
 | Businesses, print services and print farms, anyone selling prints or products made with it | Paid license | Contact the author before use. |
 
-**Monthly limit.** Without a license key, BaseMark stamps up to **100 exports per calendar
-month**. The *Stamped* notice counts down the last 20. After that, exports are saved
+**Monthly limit.** Without a license key, BaseMark stamps up to **30 exports per calendar
+month**. The *Stamped* notice counts down the last 10. 3D editor labels do not count. After that, exports are saved
 **unchanged** and the notice says whom to contact; stamping starts again next month. A
 license key removes the limit: enter it under **Advanced → License**. The Overview always
 shows the current count.

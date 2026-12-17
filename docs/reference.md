@@ -103,9 +103,9 @@ contain secrets**. Run `basemark --help` for every option.
 
 ## License and the monthly limit
 
-Without a license key, BaseMark stamps up to 100 exports per calendar month and PC
-(`usage.json`; a plate with several parts counts once). Previews, `--check` and skipped
-exports do not count. From 20 left, the *Stamped* notice shows how many remain. Over the
+Without a license key, BaseMark stamps up to 30 exports per calendar month and PC
+(`usage.json`; a plate with several parts counts once). Previews, `--check`, skipped
+exports and labels made in the 3D editor do not count. From 10 left, the *Stamped* notice shows how many remain. Over the
 limit, an export is a safe skip: the G-code is left unchanged and the notice says *Free
 monthly limit reached*, with the contact address. An expired or invalid `license.key` counts
 as no key, and the Advanced page says why.

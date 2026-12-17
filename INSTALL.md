@@ -5,7 +5,7 @@ PrusaSlicer and plain text G-code for the shop's MK3S and Bambu profiles. Python
 Printer/profile qualification and physical coupon tests are still required.
 
 BaseMark is free for noncommercial use (hobbyists, student groups, schools) and needs a paid
-license for commercial use. Without a license key it stamps up to 100 exports a month; see
+license for commercial use. Without a license key it stamps up to 30 exports a month; see
 [LICENSING.md](LICENSING.md). A key is entered under **Advanced → License** and survives
 upgrades (it is stored in `%APPDATA%\BaseMark\license.key`).
 

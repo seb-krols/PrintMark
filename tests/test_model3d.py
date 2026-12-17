@@ -341,6 +341,24 @@ def test_fit_preserves_stale_and_empty_text_errors():
         fit_height(mesh, front_stamp(mesh, text=""))
 
 
+@pytest.mark.parametrize(
+    ("depth", "expected"), [(1.5, None), (1.3, "behind the letters"), (0.9, "Less than 1 mm")]
+)
+def test_recess_never_leaves_a_wall_too_thin_to_print(depth, expected):
+    """A 1.6 mm tube wall: 0.1 mm behind the letters came out of OrcaSlicer as holes."""
+    tube = Manifold.cylinder(25, 12, 12, 128) - Manifold.cylinder(25, 10.4, 10.4, 128)
+    mesh = solid_mesh(tube)
+    face, anchor = facing(mesh, (0, -1, 0), (0, -12, 12))
+    stamp = Stamp(mesh.fingerprint, face, anchor, text="B80", height=5, depth=depth)
+    if expected is None:
+        with pytest.raises(ModelError, match="go right through"):
+            compile_stamp(mesh, stamp)
+    else:
+        assert any(expected in warning for warning in compile_stamp(mesh, stamp).warnings)
+        # Raised text leaves the whole wall.
+        compile_stamp(mesh, replace(stamp, operation="raise"))
+
+
 def test_sampled_remaining_wall_has_location_and_depth():
     mesh = block(depth=1)
     compiled = compile_stamp(mesh, front_stamp(mesh, depth=0.4))

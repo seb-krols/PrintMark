@@ -21,6 +21,8 @@ upgrades 0.9.x in place. Beta because neither kind of label has been confirmed i
 **3D labels: changed since 0.10.0a2**
 
 - Exporting the same label again always gives an identical file.
+- A recess that would leave less than 0.2 mm of wall is refused, and one that leaves less than
+  0.4 mm gets a clear warning. Before, a deep label on a thin tube could come out as holes.
 
 **Underside labels: changed**
 
@@ -34,6 +36,13 @@ upgrades 0.9.x in place. Beta because neither kind of label has been confirmed i
 - Unusual characters in filament notes no longer block an export.
 - The background export check no longer crashes now and then when it is told to stop, and no
   longer quits while starting because BaseMark looked at it at that moment.
+
+**License**
+
+- The free allowance is now **30 stamped exports a month** (it was 100), still for underside
+  labels only: 3D editor labels are not counted. A license key removes the limit as before.
+- The 3D editor is under the same license as the rest: PolyForm Noncommercial, free for
+  hobbyists and noncommercial groups, paid for print farms, print shops and other businesses.
 
 **Records**
 
