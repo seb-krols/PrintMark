@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PureWindowsPath
 
-from shapely import buffer, union_all
+from shapely import STRtree, buffer, union_all
 from shapely.geometry import LineString, Polygon
 
 from .errors import SafeSkip
@@ -13,11 +13,14 @@ from .gcode_parser import SOLID_TYPES, Program
 MIN_SURFACE = 4  # mm²; smaller safe areas cannot hold any letter
 
 
-def layer_footprint(program: Program, layer: int, *, solid_only: bool = False):
+def layer_footprint(program: Program, layer: int, *, solid_only: bool = False, features=None):
     moves = [
         m
         for m in program.moves
-        if m.layer == layer and m.part and (not solid_only or m.feature in SOLID_TYPES)
+        if m.layer == layer
+        and m.part
+        and (not solid_only or m.feature in SOLID_TYPES)
+        and (features is None or m.feature in features)
     ]
     if not moves:
         raise SafeSkip(f"no {'solid ' if solid_only else ''}part paths in layer {layer + 1}")
@@ -75,6 +78,33 @@ def display_name(name: str) -> str:
     return PureWindowsPath(name).name or name
 
 
+def too_thin(layers: int) -> str:
+    return (
+        f"the part is too thin for {layers} layer{'s' if layers != 1 else ''}: it needs "
+        f"{layers + 2}, or the label would show on top"
+    )
+
+
+def continued(program: Program, layers: int):
+    """Where the part goes on above the stamp's roof, so the roof is not its visible top."""
+    above = layer_footprint(program, layers + 1)
+    # Sparse infill leaves gaps between its lines. Fill an outline in only when there is
+    # sparse infill inside it: an outline alone may be the rim of an open pocket.
+    samples = [
+        LineString([m.start[:2], m.end[:2]]).interpolate(0.5, normalized=True)
+        for m in program.moves
+        if m.layer == layers + 1 and m.part and m.feature == "Internal infill"
+    ]
+    if samples:
+        tree = STRtree(samples)
+        outlines = [Polygon(part.exterior) for part in polygons(above)]
+        above = union_all([above, *(o for o in outlines if len(tree.query(o, "contains")))])
+    top = {"Top solid infill"}
+    if any(m.part and m.layer == layers and m.feature in top for m in program.moves):
+        above = above.difference(layer_footprint(program, layers, features=top))
+    return above
+
+
 def plate_parts(program: Program, layers: int, margin: float, *, every_part: bool = True):
     """The plate's first-layer footprint and its parts, in print order.
 
@@ -82,8 +112,8 @@ def plate_parts(program: Program, layers: int, margin: float, *, every_part: boo
     profiles) are one part each, stamped on their largest island. Without labels each
     separate first-layer island counts as a part. every_part=False keeps the largest only.
     """
-    if program.layers <= layers:
-        raise SafeSkip("the part needs at least one solid roof layer above the stamp")
+    if program.layers < layers + 2:
+        raise SafeSkip(too_thin(layers))
     footprint = layer_footprint(program, 0)
     if not list(polygons(footprint)):
         raise SafeSkip("no first-layer island")
@@ -117,6 +147,12 @@ def plate_parts(program: Program, layers: int, margin: float, *, every_part: boo
         parts = [max(parts, key=lambda p: p.outline.area)]
     if not any(part.usable for part in parts):
         raise SafeSkip("no solid surface through the stamp depth and its roof")
+    # A roof that is also the visible top would show the label there: stay below the area
+    # where the part continues (a thin flange beside a taller boss, an open pocket).
+    above = continued(program, layers)
+    parts = [replace(part, surface=part.surface.intersection(above)) for part in parts]
+    if not any(part.usable for part in parts):
+        raise SafeSkip(too_thin(layers))
     return footprint, parts
 
 

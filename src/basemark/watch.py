@@ -51,6 +51,16 @@ def stop_path(config: Path) -> Path:
     return config.parent / "watcher.stop"
 
 
+def clear_stop(config: Path) -> None:
+    """Remove the stop request. Whoever wrote it may still have the file open for a moment."""
+    for _ in range(40):
+        try:
+            stop_path(config).unlink(missing_ok=True)
+            return
+        except PermissionError:
+            time.sleep(0.05)
+
+
 def export_folders(data: Path | None) -> list[Path]:
     """Where exports land: PrusaSlicer's last export folders, Downloads and Desktop."""
     folders = []
@@ -465,13 +475,14 @@ def running(config: Path) -> bool:
 def run(config: Path, poll: float = POLL_SECONDS) -> int:
     """The background loop. Exits at once if another copy is already watching."""
     config.parent.mkdir(parents=True, exist_ok=True)
-    lock = FileLock(str(lock_path(config)), timeout=0)
+    # running() holds this lock for a moment: wait that out instead of quitting.
+    lock = FileLock(str(lock_path(config)), timeout=1)
     try:
         lock.acquire()
     except Timeout:
         return 0
     try:
-        stop_path(config).unlink(missing_ok=True)
+        clear_stop(config)
         watcher = Watcher(config)
         if sys.platform == "win32":
             watch_windows(watcher, config, poll)
@@ -481,7 +492,7 @@ def run(config: Path, poll: float = POLL_SECONDS) -> int:
                 for _ in range(max(1, int(poll / UPLOAD_SECONDS))):
                     safely(watcher.tick_uploads)
                     time.sleep(0.1 if watcher.copying else UPLOAD_SECONDS)
-        stop_path(config).unlink(missing_ok=True)
+        clear_stop(config)
         return 0
     finally:
         lock.release()

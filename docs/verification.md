@@ -3,6 +3,25 @@
 This document distinguishes software checks from tests on physical printers. It is not a
 certificate of print quality or blanket firmware compatibility.
 
+## v0.10.0b1 (Windows 11, 2026-12-17)
+
+The first version with underside labels and the 3D editor together. The 3D previews' own
+record is in [verification-3d.md](verification-3d.md).
+
+- 388 automated tests passed in the release build. The 9 that need a real slicer were run
+  separately: 7 of 7 with OrcaSlicer 2.5.2 (3D labels imported, resaved and sliced) and 2 of 2
+  with PrusaSlicer 2.7.4 (the tests were written for 2.8.1).
+- 7 of 7 Chromium tests of the 3D editor passed, and 1 more against the packaged
+  `printmark-3d.exe`.
+- Installer, with a separate app ID so the PC's real BaseMark stayed untouched: install, stamp,
+  3D editor, settings window, reinstall and uninstall. Upgrading 0.9.2 to 0.10.0b1 in place
+  kept the settings and log, and the counter continued from 001 to 002.
+- Found and fixed while testing: the background check could crash when told to stop, or quit
+  while starting if BaseMark looked at it at that moment; two exports of the same 3D label
+  could differ in their stored time.
+- Not yet tested: any print of 0.10, either kind of label. No print of 0.9.1 or 0.9.2 is on
+  record either. The [first print test](pilot-checklist.md) covers both.
+
 ## v0.9.2 (Windows 11, 2026-11-02)
 
 - Depth chosen in the export window, on a real PrusaSlicer 2.7.4 slice with the owner's

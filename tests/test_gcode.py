@@ -291,7 +291,7 @@ def test_sequential_and_vase_fail_closed(gcode):
 
 
 def test_requires_roof_and_solid_bottom(gcode):
-    with pytest.raises(SafeSkip, match="roof"):
+    with pytest.raises(SafeSkip, match="too thin|roof"):
         placement_surface(parse(coupon(layers=2)), 2, 2)
     sparse = gcode.replace(";TYPE:Solid infill", ";TYPE:Internal infill")
     with pytest.raises(SafeSkip, match="solid"):

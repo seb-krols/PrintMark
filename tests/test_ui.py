@@ -1,5 +1,6 @@
 """Real Tk interaction smoke tests; skipped on machines without a display."""
 
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -12,10 +13,15 @@ from basemark.service import demo_data
 @pytest.fixture
 def root():
     tk = pytest.importorskip("tkinter")
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"Tk display unavailable: {exc}")
+    for attempt in range(4):
+        try:
+            root = tk.Tk()
+            break
+        except tk.TclError as exc:
+            # Tcl's library files can be briefly unreadable while other tests start.
+            if "usable" not in str(exc) or attempt == 3:
+                pytest.skip(f"Tk display unavailable: {exc}")
+            time.sleep(0.5)
     yield root
     try:
         root.destroy()
@@ -176,7 +182,7 @@ def test_settings_opens_with_missing_pending_target(root, tmp_path):
             tmp_path / "gone.gcode",
             b"before",
             b"after",
-            dict.fromkeys(LOG_FIELDS, ""),
+            dict.fromkeys(LOG_FIELDS, "") | {"id": "001", "transaction": "interrupted"},
             tmp_path / "log.csv",
         )
     before = path.read_bytes()
@@ -282,12 +288,15 @@ def test_license_card_and_key_entry(root, tmp_path, monkeypatch):
 
 
 def test_export_window_changes_the_depth(root, job_file, tmp_path):
+    from conftest import coupon
+
     from basemark.gcode_parser import parse
     from basemark.popup import PlacementWindow
     from basemark.service import auto_labels, plates
 
     settings = Settings()
-    program = parse(job_file.read_text(), retain_layers=4)
+    job_file.write_text(coupon(layers=5))
+    program = parse(job_file.read_text(), retain_layers=5)
     plate = plates(program, settings, "job.gcode")
     placements = auto_labels(plate.parts, "PLA", settings)
     app = PlacementWindow(root, plate, placements, settings, "PLA", "")
@@ -311,7 +320,7 @@ def test_export_window_refuses_a_depth_without_a_roof(root, tmp_path):
     from basemark.service import auto_labels, plates
 
     settings = Settings()
-    program = parse(coupon(layers=3), retain_layers=4)
+    program = parse(coupon(layers=4), retain_layers=5)
     plate = plates(program, settings, "job.gcode")
     app = PlacementWindow(root, plate, auto_labels(plate.parts, "PLA", settings), settings, "", "")
     root.update()
@@ -331,3 +340,35 @@ def test_overview_sets_the_default_size_and_depth(root, tmp_path):
     assert app.save()
     saved = load_settings(path)
     assert (saved.text_height_mm, saved.layers) == (5.0, 3)
+
+
+def test_3d_editor_page_starts_the_editor_beside_the_app(root, tmp_path, monkeypatch):
+    import basemark.editor3d as editor3d
+    from basemark.settings_ui import SettingsWindow
+
+    started = []
+    monkeypatch.setattr(editor3d.subprocess, "Popen", lambda command, **_: started.append(command))
+    app = SettingsWindow(root, tmp_path / "config.toml")
+    app.show("editor3d")
+    root.update()
+    app.open_editor3d("--recover")
+    (command,) = started
+    assert "basemark.editor3d" in command and command[-1] == "--recover"
+    assert str(tmp_path / "3d-recovery") in command  # drafts stay beside this PC's settings
+    assert "browser" in app.feedback.cget("text")
+
+
+def test_records_can_be_backed_up_from_the_app(root, tmp_path, monkeypatch, job_file):
+    from basemark.service import process
+    from basemark.settings_ui import SettingsWindow, filedialog
+
+    config = tmp_path / "config.toml"
+    save_settings(config, Settings(template=NUMBERED, allowed_commands=["M991"]))
+    process(job_file, config, {"mode": "auto"}, {})
+    app = SettingsWindow(root, config)
+    monkeypatch.setattr(filedialog, "askdirectory", lambda **_: str(tmp_path / "backup"))
+    app.back_up()
+    assert len(list((tmp_path / "backup").glob("basemark-records-*.zip"))) == 1
+    app.values["layers"].set("1")
+    assert app.save()  # settings without a field in the app survive a save
+    assert load_settings(config).allowed_commands == ["M991"]

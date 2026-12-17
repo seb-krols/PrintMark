@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from shapely import union_all
 from shapely.geometry import LineString, Point, Polygon
@@ -54,6 +54,8 @@ class Rewrite:
     text: str
     removed_e: float  # net: plastic left out of the letters minus the outlines added
     changed_moves: int
+    # layer -> the slicer lines cut there, to verify each label really got printed
+    cut_paths: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -485,4 +487,5 @@ def rewrite(program: Program, label, layers: int, stamp_id: str) -> Rewrite:
     result = marker + "".join(
         "".join(changes[i]) if i in changes else line for i, line in enumerate(program.lines)
     )
-    return Rewrite(result, net, len(cuts))
+    cut_paths = {layer: [path for _, path in found] for layer, found in hits.items()}
+    return Rewrite(result, net, len(cuts), cut_paths)

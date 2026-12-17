@@ -152,6 +152,14 @@ def letter_crossings(after, label, layers=2):
     return seen, primes
 
 
+@pytest.fixture(autouse=True)
+def separate_user_data(tmp_path_factory, monkeypatch):
+    """Never read or write the BaseMark installed on the PC that runs the tests."""
+    folder = str(tmp_path_factory.mktemp("appdata"))
+    monkeypatch.setenv("APPDATA", folder)
+    monkeypatch.setenv("XDG_CONFIG_HOME", folder)
+
+
 @pytest.fixture
 def gcode():
     return coupon()

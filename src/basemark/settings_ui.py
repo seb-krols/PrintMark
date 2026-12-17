@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import __version__, licensing
 from . import ui_common as ui
-from .audit import format_records, lookup_id, read_log
+from .audit import NOTES, backup_records, find_records, format_records, read_log
 from .config import (
     MATERIAL_ONLY,
     NUMBERED,
@@ -35,6 +35,7 @@ WATCH_MS = 2000  # how often to look for exports made while the window is open
 PAGES = [
     ("overview", "Overview"),
     ("stamp", "Stamp"),
+    ("editor3d", "3D editor"),
     ("find", "Find part"),
     ("advanced", "Advanced"),
 ]
@@ -73,7 +74,7 @@ class SettingsWindow:
                 self.values[key] = tk.BooleanVar(value=value)
             elif key == "material_map":
                 self.values[key] = tk.StringVar(value=json.dumps(value))
-            elif key != "label":
+            elif key not in {"label", "allowed_commands"}:
                 self.values[key] = tk.StringVar(value=str(value))
         counter_path, _ = self.settings.paths(path.parent)
         validate_paths(path, self.settings)
@@ -143,6 +144,7 @@ class SettingsWindow:
             self.pages[key] = ui.ScrollPage(main)
         self.build_overview(self.pages["overview"].body)
         self.build_stamp(self.pages["stamp"].body)
+        self.build_editor3d(self.pages["editor3d"].body)
         self.build_find(self.pages["find"].body)
         self.build_advanced(self.pages["advanced"].body)
         root.bind("<Control-f>", lambda _e: self.show("find"))
@@ -599,8 +601,8 @@ class SettingsWindow:
         self.setting_row(
             body,
             "Depth",
-            "Default number of bottom layers the text is cut into. Needs one more solid "
-            "layer above it. The export window can change it for one print.",
+            "Default number of bottom layers the text is cut into. The part needs two more "
+            "layers above it. The export window can change it for one print.",
             lambda parent: ui.Segmented(
                 parent,
                 self.values["layers"],
@@ -624,6 +626,58 @@ class SettingsWindow:
 
     # ---------- find part ----------
 
+    def build_editor3d(self, page):
+        self.page_title(
+            page,
+            "3D editor",
+            "Put a label on any face of a model before slicing: sides, tops, slopes and "
+            "gentle curves. For OrcaSlicer projects (.3mf) and STL files.",
+        )
+        _, body = ui.card(page, fill="x")
+        for number, text in enumerate(
+            (
+                "Open the model in the editor and click the face where the label goes.",
+                "Check the material, size and depth, then review and export a marked copy. "
+                "Your original file is never changed.",
+                "Open the marked copy in OrcaSlicer, slice it and look at the label in the "
+                "preview before printing.",
+            ),
+            start=1,
+        ):
+            row = ttk.Frame(body, style="Card.TFrame")
+            row.pack(fill="x", pady=(0, ui.px(8)))
+            ttk.Label(row, text=str(number), style="Value.TLabel", width=2).pack(
+                side="left", anchor="n"
+            )
+            ttk.Label(row, text=text, style="Card.TLabel", wraplength=ui.px(560)).pack(side="left")
+        buttons = ttk.Frame(body, style="Card.TFrame")
+        buttons.pack(anchor="w", pady=(ui.px(8), 0))
+        ttk.Button(
+            buttons, text="Open 3D editor", style="Accent.TButton", command=self.open_editor3d
+        ).pack(side="left")
+        ttk.Button(
+            buttons,
+            text="Continue last draft",
+            command=lambda: self.open_editor3d("--recover"),
+        ).pack(side="left", padx=(ui.px(8), 0))
+        ttk.Label(
+            body,
+            text="The editor opens in your web browser but runs on this PC only; nothing is "
+            "uploaded. Close its small text window when you are done.",
+            style="Card.Small.TLabel",
+            wraplength=ui.px(600),
+        ).pack(anchor="w", pady=(ui.px(10), 0))
+
+    def open_editor3d(self, *options):
+        from .editor3d import launch
+
+        try:
+            launch(self.path.parent / "3d-recovery", *options)
+        except OSError as exc:
+            messagebox.showerror("The 3D editor could not start", str(exc), parent=self.root)
+            return
+        self.say("The 3D editor is opening in your browser…", "ok")
+
     def build_find(self, page):
         self.page_title(
             page,
@@ -641,7 +695,8 @@ class SettingsWindow:
         )
         ttk.Label(
             page,
-            text="Type the part number exactly as printed, including zeros, e.g. 001.",
+            text="Type the part number as printed, e.g. 001. Use ? for a character you "
+            "can't read, e.g. 0?2.",
             style="Small.TLabel",
         ).pack(anchor="w", pady=(ui.px(6), ui.px(14)))
         self.results = ttk.Frame(page)
@@ -653,7 +708,7 @@ class SettingsWindow:
         try:
             settings = load_settings(self.path)
             _, log = settings.paths(self.path.parent)
-            rows = lookup_id(log, self.lookup_value.get())
+            rows = find_records(log, self.lookup_value.get())
         except Exception as exc:
             self.lookup_summary = f"Could not search the log: {exc}"
             ttk.Label(self.results, text=self.lookup_summary, style="Muted.TLabel").pack(anchor="w")
@@ -666,19 +721,24 @@ class SettingsWindow:
             )
             ttk.Label(
                 body,
-                text="Check the leading zeros. Only parts exported with a part number are "
-                "listed, and only from this PC.",
+                text="Only parts exported with a part number are listed, and only from this "
+                "PC. Use ? for a character you can't read.",
                 style="Card.Muted.TLabel",
             ).pack(anchor="w")
             return
-        if len(rows) > 1:
+        matched = rows[0]["match"]
+        if matched in NOTES:
+            ttk.Label(self.results, text=NOTES[matched], style="Muted.TLabel").pack(
+                anchor="w", pady=(0, ui.px(8))
+            )
+        elif len(rows) > 1:
             ui.pill(
                 self.results,
                 "Several records share this ID — check before relying on it",
                 "bad",
                 ui.BG,
             ).pack(anchor="w", pady=(0, ui.px(8)))
-        for row in rows:
+        for row in rows[:50]:
             _, body = ui.card(self.results, fill="x", pady=(0, ui.px(10)))
             head = ttk.Frame(body, style="Card.TFrame")
             head.pack(fill="x", pady=(0, ui.px(10)))
@@ -806,6 +866,12 @@ class SettingsWindow:
         )
         self.setting_row(
             body,
+            "Back up records",
+            "Saves your settings, counter and export log as one ZIP file.",
+            lambda parent: ttk.Button(parent, text="Choose folder…", command=self.back_up),
+        )
+        self.setting_row(
+            body,
             "BaseMark folder",
             str(self.path.parent),
             lambda parent: ttk.Button(parent, text="Open folder", command=self.open_folder),
@@ -876,6 +942,19 @@ class SettingsWindow:
             messagebox.showwarning("This file would be skipped", str(exc), parent=self.root)
         finally:
             self.root.configure(cursor="")
+
+    def back_up(self):
+        selected = filedialog.askdirectory(parent=self.root, title="Where to save the backup")
+        if not selected:
+            return
+        try:
+            settings = load_settings(self.path)
+            counter_path, log = settings.paths(self.path.parent)
+            with Counter(counter_path, settings.counter_next, recover=False):
+                target = backup_records(self.path, counter_path, log, Path(selected))
+            self.say(f"Saved {target.name}.", "ok")
+        except Exception as exc:
+            messagebox.showerror("Backup not saved", str(exc), parent=self.root)
 
     def recover_file(self):
         selected = filedialog.askopenfilename(

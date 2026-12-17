@@ -26,7 +26,7 @@ installs. An example is [examples/config.toml](../examples/config.toml). Precede
 | `every_part` | `true` | Stamp | A label on every part of the plate; `false` = largest part only |
 | `text_height_mm` | `4.0` | Overview, Stamp | Capital-letter height, 2–12 mm; the export window changes it per print |
 | `min_text_height_mm` | `3.0` | Stamp | Automatic placement may shrink the text to this size |
-| `layers` | `2` | Overview, Stamp | Recess depth, 1–3 layers (one more solid layer is needed above); the export window changes it per print |
+| `layers` | `2` | Overview, Stamp | Recess depth, 1–3 layers (the part needs two more layers above, the first one solid); the export window changes it per print |
 | `margin_mm` | `1.5` | Stamp | Distance from first-layer edges and holes; at least 0.5 mm |
 | `counter_next` | `1` | Advanced | Next part number; can only move forward |
 | `counter_digits` | `3` | Advanced | Minimum digits, zero-padded; never truncates |
@@ -35,6 +35,7 @@ installs. An example is [examples/config.toml](../examples/config.toml). Precede
 | `log_file` | `""` | Advanced | Defaults to `log.csv` next to the config |
 | `material_map` | `{}` | Advanced | Filament-name aliases, e.g. `{ PET = "PETG" }` |
 | `label` | `""` | filament notes | Explicit material-name override |
+| `allowed_commands` | `[]` | config file | Extra non-motion M-codes a printer profile uses, reviewed by the lab, e.g. `["M991"]`. Commands that change motion, tools or filament are refused |
 
 ### Per filament: notes in PrusaSlicer
 
@@ -59,6 +60,7 @@ Everything lives in the BaseMark folder (`%APPDATA%\BaseMark\` on Windows):
 | `log.csv` | One row per numbered export: ID, UTC time, material, export name, objects, computer, layers, text height, removed filament, SHA-256 of the file |
 | `last-export.json` | The latest export's result, file name and printer host, shown on the Overview |
 | `watcher.lock` | Held by the background export check while it runs |
+| `3d-recovery\` | Drafts of the 3D editor. They contain model data; delete them when not needed |
 | `usage.json` | Stamped exports this calendar month, for the free monthly limit |
 | `license.key` | The license key, if one was entered |
 

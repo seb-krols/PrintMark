@@ -2,6 +2,9 @@
 
 Owner: Sebastians Krols, UBC IGEN 3D Print Shop.
 
+Start with the one-page [pilot checklist](pilot-checklist.md); this document is the full matrix
+that follows once the first coupons pass.
+
 ## Before the first print
 
 1. Record PrusaSlicer version, exact printer/model, firmware, nozzle, sheet and filament profile.
@@ -31,7 +34,7 @@ Use the shop's already approved sheet preparation and temperature procedures.
 | Depth | 1, 2, 3 layers |
 | Cap height | 4, 6, 8 mm |
 | Nozzle | Start with the shop's 0.4 mm nozzle |
-| Shape | Coupon; narrow tab; holed part; several objects; small part that should skip |
+| Shape | Coupon; narrow tab; holed part; several objects (one stamp each); small part that should skip; thin part (≤ N+2 layers) that should skip |
 | Comparison | Unstamped control for each material/sheet |
 | Partial print | Deliberately stopped coupon after its stamped base has formed |
 
@@ -65,3 +68,23 @@ G-code” alone is not evidence that its dialect is supported. `.gcode.3mf` pack
 
 The remaining shop-specific questions are exact Windows/slicer versions, Bambu model/profile,
 number of slicing computers and prefix assignments. No physical test result is implied here.
+
+
+## Physical matrix for the Orca 3D companion
+
+Keep the PrintMark master, the unmarked control and the Orca export for each test.
+Agree on allowable dimensional change, minimum retained contact area and remaining wall
+before running the matrix. The shop operator approves the prepared models and profiles
+before printing. Use fresh output from those approved profiles.
+
+| Stage | Trial | Pass condition |
+| --- | --- | --- |
+| 1 | Unmarked control and planar recess, PLA and PETG, 4/6 mm height, 0.2/0.4/0.6 mm depth | Two independent correct readings of an asymmetric label containing B, 8 and 0. Right reading direction, open counters, correct material and depth within agreed tolerance. |
+| 2 | Side, curved and underside recesses, changing one factor at a time | No new holes, exposed roof, unintended marks, unacceptable distortion or lost first-layer contact against the relevant control. |
+| 3 | Raised, starting on a top face, then an approved side with slicer support review | No below-plate addition, new overlap, unacceptable support scarring or dimensional change against control. |
+
+Record build hash, slicer version, printer/profile, nozzle, layer height, filament,
+orientation, measurements, photos and the independent readings. Log failures as well as
+passes, qualify only the demonstrated combinations, and retain the prior working installer
+and original project for rollback. For the Prusa hook, inspect fresh toolpaths for travel
+across the gaps, thin strokes and filled counters before printing an approved sample.

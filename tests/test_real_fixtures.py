@@ -37,7 +37,7 @@ def test_real_prusaslicer_output(name, tmp_path):
 @pytest.mark.parametrize("name", ["pla-relative", "petg-relative", "pla-absolute"])
 def test_real_slices_go_around_the_letters(name):
     text = (FIXTURES / f"prusaslicer-2.8.1-{name}.gcode").read_text()
-    program = parse(text, retain_layers=3)
+    program = parse(text, retain_layers=4)
     footprint, _ = plate_parts(program, 2, 1.5, every_part=False)
     centre = footprint.representative_point()
     label = affinity.translate(text_polygons("PLA", 4.0), centre.x, centre.y)

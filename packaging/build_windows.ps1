@@ -19,9 +19,9 @@ try {
     Invoke-Checked uv @('run', 'ruff', 'check', '.')
     Invoke-Checked uv @('run', 'ruff', 'format', '--check', '.')
     Invoke-Checked uv @('run', 'pytest')
-    # One folder (dist/basemark) holding basemark.exe, basemark-desktop.exe and their runtime.
-    Invoke-Checked uv @('run', 'pyinstaller', '--noconfirm', '--clean', 'scripts/basemark-windows.spec')
-    Invoke-Checked uv @('run', 'python', 'scripts/package_release.py', 'windows-x64')
+    # One folder (dist/basemark): basemark.exe, basemark-desktop.exe, printmark-3d.exe, runtime.
+    Invoke-Checked uv @('run', 'pyinstaller', '--noconfirm', '--clean', 'packaging/basemark.spec')
+    Invoke-Checked uv @('run', 'python', 'packaging/package_release.py', 'windows-x64')
     $version = (& uv run python -c 'from basemark import __version__; print(__version__)').Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read package version' }
     $payload = Join-Path (Get-Location) 'build/windows-payload'
@@ -37,7 +37,7 @@ try {
         if ($onPath) { $compiler = $onPath.Source }
     }
     if (!$compiler) { throw 'Install Inno Setup 6 to build the Windows installer.' }
-    Invoke-Checked $compiler @("/DAppVersion=$version", "scripts/windows_installer.iss")
+    Invoke-Checked $compiler @("/DAppVersion=$version", "packaging/windows_installer.iss")
     $setup = "dist/basemark-$version-windows-x64-setup.exe"
     $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
     # LF endings so `sha256sum -c` also works on macOS/Linux.

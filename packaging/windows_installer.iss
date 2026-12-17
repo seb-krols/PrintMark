@@ -38,6 +38,7 @@ Source: "..\build\windows-payload\*"; DestDir: "{app}"; Flags: ignoreversion rec
 
 [Icons]
 Name: "{group}\BaseMark"; Filename: "{app}\basemark-desktop.exe"
+Name: "{group}\PrintMark 3D"; Filename: "{app}\printmark-3d.exe"; IconFilename: "{app}\basemark-desktop.exe"
 Name: "{group}\BaseMark Installation Guide"; Filename: "{app}\INSTALL.md"
 ; Background check at login: warns about exports from presets without BaseMark.
 Name: "{userstartup}\BaseMark export check"; Filename: "{app}\basemark-desktop.exe"; Parameters: "--watch"

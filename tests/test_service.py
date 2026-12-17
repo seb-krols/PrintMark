@@ -183,6 +183,7 @@ def test_material_only_label_uses_no_id(job_file, tmp_path):
 def test_export_window_can_change_the_depth(job_file, tmp_path):
     from basemark.placement import Selection
 
+    job_file.write_text(coupon(layers=5))
     seen = {}
 
     def deeper(plate, placements, *args):
@@ -212,9 +213,9 @@ def test_a_depth_the_part_cannot_take_is_refused(tmp_path):
     from basemark.placement import Selection
 
     job = tmp_path / "job.gcode"
-    job.write_text(coupon(layers=3), encoding="utf-8")  # 3 layers: no roof above a 3-layer cut
+    job.write_text(coupon(layers=4), encoding="utf-8")  # a 3-layer cut needs 5 layers
     original = job.read_bytes()
-    with pytest.raises(SafeSkip, match="roof"):
+    with pytest.raises(SafeSkip, match="too thin|roof"):
         process(
             job,
             tmp_path / "config.toml",

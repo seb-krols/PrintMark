@@ -325,7 +325,7 @@ class PlacementWindow:
         text = f"Letters {depth:.2f} mm deep" if depth and layers == self.plate.layers else ""
         if not text:
             text = f"Letters {layers} layer{'s' if layers != 1 else ''} deep"
-        text += ". Needs one more solid layer above."
+        text += ". The part needs 2 more layers above."
         self.depth_note.configure(text=text, foreground=ui.MUTED)
 
     def toggle_zoom(self):

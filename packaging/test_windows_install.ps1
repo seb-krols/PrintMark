@@ -10,7 +10,7 @@ $install = Join-Path $trial 'Installed app'
 $env:APPDATA = Join-Path $trial 'User data'
 New-Item $trial -ItemType Directory -Force | Out-Null
 try {
-    $setup = (Get-ChildItem dist/basemark-*-windows-x64-setup.exe | Select-Object -Last 1).FullName
+    $setup = (Get-ChildItem dist/basemark-*-windows-x64-setup.exe | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
     # /CONNECT=no keeps the real PrusaSlicer untouched.
     $options = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$install`"", '/CONNECT=no')
     # Not -Wait: that also waits for the export check the installer leaves running.
@@ -46,6 +46,21 @@ try {
     }
     if (!$notice) { throw 'Export notice was not started' }
     $notice | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    # The installed 3D editor places and exports a label without its browser window.
+    $editor = Join-Path $install 'printmark-3d.exe'
+    & $editor --version
+    if ($LASTEXITCODE -ne 0) { throw 'Installed 3D editor did not start' }
+    $server = Start-Process $editor -ArgumentList '--demo', '--no-browser', '--port', '47613' -PassThru
+    $page = $null
+    for ($i = 0; $i -lt 60 -and !$page; $i++) {
+        Start-Sleep -Milliseconds 250
+        try { $page = Invoke-WebRequest 'http://127.0.0.1:47613/' -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop }
+        catch { if ($_.Exception.Response) { $page = $_.Exception.Response } }
+    }
+    taskkill /PID $server.Id /T /F | Out-Null
+    if (!$page) { throw 'Installed 3D editor did not answer on this PC' }
+    $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'BaseMark/PrintMark 3D.lnk'
+    if (!(Test-Path $menu)) { throw 'No Start menu entry for the 3D editor' }
     $state = Join-Path $env:APPDATA 'BaseMark/counter.json'
     $log = Join-Path $env:APPDATA 'BaseMark/log.csv'
     if ((Get-Content $state -Raw | ConvertFrom-Json).next -ne 2) { throw 'Counter did not advance' }

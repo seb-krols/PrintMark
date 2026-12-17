@@ -11,7 +11,13 @@ from pathlib import Path
 from shapely import union_all
 
 from . import licensing
-from .config import Settings, atomic_write, load_settings, validate_paths
+from .config import (
+    Settings,
+    atomic_write,
+    load_settings,
+    require_local_storage,
+    validate_paths,
+)
 from .counter import Counter, digest
 from .env import job_from, metadata
 from .errors import SafeSkip
@@ -19,7 +25,7 @@ from .footprint import Part, plate_parts
 from .gcode_parser import parse
 from .gcode_writer import rewrite
 from .placement import Placement, Selection, auto_place
-from .preview import svg_preview
+from .preview import svg_preview, svg_toolpaths
 
 
 @dataclass(frozen=True)
@@ -75,6 +81,14 @@ class Stamps:
         size = f"{sizes[0]:g} mm" if len(sizes) == 1 else f"{sizes[0]:g}–{sizes[-1]:g} mm"
         depth = f"{settings.layers} layer{'s' if settings.layers != 1 else ''}"
         return f"Stamped {label} · {self.count}{depth} · {size} · {moves} moves."
+
+    def require_cuts(self, output, layers: int) -> None:
+        """Every label must cut lines in every stamped layer; never claim one that did not."""
+        for number, placed in enumerate(self.placements, start=1):
+            for layer in range(layers):
+                cut = output.cut_paths.get(layer, [])
+                if not any(placed.geometry.intersects(path) for path in cut):
+                    raise SafeSkip(f"label {number} removes no plastic in layer {layer + 1}")
 
     def svg(self, plate: Plate) -> str:
         surface = union_all([part.surface for part in plate.parts])
@@ -132,10 +146,13 @@ def process(
     *,
     dry_run: bool = False,
     preview: Path | None = None,
+    preview_layer: int | None = None,
+    preview_original: bool = False,
     choose=None,
 ) -> Outcome:
+    drawing = Drawing(preview, preview_layer, preview_original)
     outcome = stamp_export(
-        path, config, overrides, env, dry_run=dry_run, preview=preview, choose=choose
+        path, config, overrides, env, dry_run=dry_run, drawing=drawing, choose=choose
     )
     if outcome.status.startswith("stamped"):
         licensing.record_stamp(config.parent)
@@ -147,7 +164,26 @@ def process(
     return outcome
 
 
-def stamp_export(path, config, overrides, env, *, dry_run, preview, choose) -> Outcome:
+@dataclass(frozen=True)
+class Drawing:
+    """The SVG asked for on the command line: the placement, or one layer's toolpaths."""
+
+    path: Path | None = None
+    layer: int | None = None  # counted from 1
+    original: bool = False
+
+    def save(self, stamps, plate, program, output, settings) -> None:
+        if self.path is None:
+            return
+        if self.layer is None:
+            text = stamps.svg(plate)
+        else:
+            after = None if self.original else parse(output.text.split("\n", 1)[1])
+            text = svg_toolpaths(plate.footprint, program, after, self.layer - 1)
+        atomic_write(self.path, text.encode("utf-8"))
+
+
+def stamp_export(path, config, overrides, env, *, dry_run, drawing, choose) -> Outcome:
     if overrides.get("enabled") is False:
         return Outcome("disabled", "BaseMark is off; file unchanged.")
     original, text = read_gcode(path)
@@ -157,19 +193,24 @@ def stamp_export(path, config, overrides, env, *, dry_run, preview, choose) -> O
     settings = load_settings(config, notes, overrides)
     if not settings.enabled:
         return Outcome("disabled", "BaseMark is off; file unchanged.")
+    if drawing.layer is not None and not 1 <= drawing.layer <= settings.layers + 1:
+        raise SafeSkip("choose a preview layer from 1 up to the roof above the stamp")
     if not dry_run and not licensing.status(config.parent).allowed:
         raise SafeSkip(licensing.limit_reason())
     job = job_from(env, text, settings, str(path))
     # The export window can change the depth, so keep every layer it may stamp.
     asks = settings.mode == "interactive" and not dry_run
-    retain = max(settings.layers, MAX_LAYERS if asks else 0) + 1
-    program = parse(text, job.width, retain_layers=retain)
+    # Above those come the roof and the layer that must hide it.
+    retain = max(settings.layers, MAX_LAYERS if asks else 0) + 2
+    allowed = frozenset(settings.allowed_commands)
+    program = parse(text, job.width, retain_layers=retain, allowed=allowed)
     plate = plates(program, settings, Path(job.output_name or path).name)
-    validate_paths(config, settings, path, preview)
+    validate_paths(config, settings, path, drawing.path)
     if not settings.numbered:
         return stamp_material_only(
-            path, original, job, program, plate, settings, dry_run, preview, choose
+            path, original, job, program, plate, settings, dry_run, drawing, choose
         )
+    require_local_storage(config, settings)
     counter_path, log_path = settings.paths(config.parent)
     with Counter(counter_path, settings.counter_next, recover=not dry_run) as counter:
         if counter.state.get("pending"):
@@ -189,9 +230,9 @@ def stamp_export(path, config, overrides, env, *, dry_run, preview, choose) -> O
             return user_skip()
         stamps, settings = chosen
         output = rewrite(program, stamps.geometry, settings.layers, part_id)
+        stamps.require_cuts(output, settings.layers)
         with counter.guard_id(log_path, part_id):
-            if preview:
-                atomic_write(preview, stamps.svg(plate).encode("utf-8"))
+            drawing.save(stamps, plate, program, output, settings)
             if dry_run:
                 return Outcome(
                     "preview",
@@ -222,11 +263,24 @@ def stamp_export(path, config, overrides, env, *, dry_run, preview, choose) -> O
             except OSError as exc:
                 # A directory fsync can fail AFTER os.replace has committed the file.
                 # Distinguish that case from failure before replacement.
-                if path.read_bytes() == encoded:
+                try:
+                    observed = path.read_bytes()
+                except OSError:
+                    observed = None
+                if observed == encoded:
                     return Outcome(
                         "stamped-pending-audit",
                         f"Stamped {label}; write durability/audit recovery pending ({exc}). "
                         "See docs/recovery.md.",
+                        part_id,
+                        output.removed_e,
+                        output.changed_moves,
+                    )
+                if observed != original:
+                    return Outcome(
+                        "verify-output",
+                        f"Check the exported file by hand: it is uncertain whether it was written "
+                        f"({exc}). The export journal is kept; see docs/recovery.md.",
                         part_id,
                         output.removed_e,
                         output.changed_moves,
@@ -238,9 +292,14 @@ def stamp_export(path, config, overrides, env, *, dry_run, preview, choose) -> O
             except Exception as exc:
                 # The source is already safely replaced. Retain the persisted journal
                 # and report the distinction; do not falsely claim the file is unchanged.
+                hint = (
+                    " Close log.csv if it is open in Excel or another program."
+                    if isinstance(exc, PermissionError)
+                    else ""
+                )
                 return Outcome(
                     "stamped-pending-audit",
-                    f"Stamped {label}; audit recovery pending ({exc}). See docs/recovery.md.",
+                    f"Stamped {label}; audit recovery pending ({exc}).{hint} See docs/recovery.md.",
                     part_id,
                     output.removed_e,
                     output.changed_moves,
@@ -315,7 +374,7 @@ def user_skip() -> Outcome:
 
 
 def stamp_material_only(
-    path, original, job, program, plate, settings, dry_run, preview, choose
+    path, original, job, program, plate, settings, dry_run, drawing, choose
 ) -> Outcome:
     """A label without a part number: no ID is used, so there is no counter or log entry."""
     label = settings.template.format(
@@ -329,8 +388,8 @@ def stamp_material_only(
         return user_skip()
     stamps, settings = chosen
     output = rewrite(program, stamps.geometry, settings.layers, label)
-    if preview:
-        atomic_write(preview, stamps.svg(plate).encode("utf-8"))
+    stamps.require_cuts(output, settings.layers)
+    drawing.save(stamps, plate, program, output, settings)
     if dry_run:
         return Outcome(
             "preview",

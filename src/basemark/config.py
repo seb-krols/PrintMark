@@ -22,6 +22,12 @@ def config_dir() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "basemark"
 
 
+def validate_label(text: str) -> None:
+    """What the bundled font can print, for the slicer hook and the 3D editor alike."""
+    if not text or len(text) > 80 or any(ord(c) < 32 or ord(c) > 126 for c in text):
+        raise SafeSkip("label must contain 1–80 printable ASCII characters")
+
+
 MATERIAL_ONLY = "{material}"
 NUMBERED = "{material} {id}"
 # Saved files without config_version (up to 0.5.0) listed every value, defaults included.
@@ -70,6 +76,8 @@ class Settings:
     every_part: bool = True
     # Background check: warn when an export comes from a preset that doesn't run BaseMark.
     warn_unstamped: bool = True
+    # Extra non-motion M-codes a printer profile emits, reviewed by the lab.
+    allowed_commands: list[str] = field(default_factory=list)
 
     def validate(self) -> Settings:
         if type(self.enabled) is not bool or self.mode not in {"auto", "interactive"}:
@@ -77,6 +85,23 @@ class Settings:
         for name in ("notify", "every_part", "warn_unstamped"):
             if type(getattr(self, name)) is not bool:
                 raise SafeSkip(f"{name} must be true/false")
+        if not isinstance(self.allowed_commands, list):
+            raise SafeSkip('allowed_commands must be a list such as ["M991"]')
+        from .gcode_parser import NEVER_ALLOWED
+
+        for command in self.allowed_commands:
+            if not isinstance(command, str) or not re.fullmatch(
+                r"M(0|[1-9]\d{0,3})(\.\d{1,2})?", command
+            ):
+                raise SafeSkip(
+                    f"allowed_commands entry {command!r} must be one uppercase M-code such as "
+                    "M991; G-codes affect motion and cannot be allowed"
+                )
+            if NEVER_ALLOWED.match(command):
+                raise SafeSkip(
+                    f"{command} moves the printer, changes modes or selects tools; "
+                    "it cannot be added to allowed_commands"
+                )
         for name, low, high in [
             ("layers", 1, 3),
             ("counter_digits", 1, 12),
@@ -116,6 +141,17 @@ class Settings:
             raise SafeSkip(f"invalid template: {exc}") from exc
         if "material" not in placeholders:
             raise SafeSkip("template must include {material}")
+        for value in self.material_map.values():
+            validate_label(value)
+        # The shortest label this template can make must already be printable.
+        validate_label(
+            self.template.format(
+                material="X",
+                id=self.counter_prefix + "0" * self.counter_digits,
+                prefix=self.counter_prefix,
+                date="2000-01-01",
+            )
+        )
         return self
 
     @property
@@ -125,7 +161,8 @@ class Settings:
 
     def paths(self, directory: Path) -> tuple[Path, Path]:
         def resolve(value: str, fallback: str) -> Path:
-            p = Path(value).expanduser() if value else Path(fallback)
+            # %LOCALAPPDATA%\BaseMark\counter.json and ~/... both work.
+            p = Path(os.path.expandvars(value)).expanduser() if value else Path(fallback)
             return p if p.is_absolute() else directory / p
 
         return resolve(self.counter_file, "counter.json"), resolve(self.log_file, "log.csv")
@@ -150,9 +187,12 @@ def notes_overrides(notes: str) -> dict:
     result = {}
     if notes.startswith('"'):
         try:
-            notes = json.loads(notes)
-        except ValueError as exc:
-            raise SafeSkip("cannot decode serialized filament notes") from exc
+            notes = json.loads(notes, strict=False)
+        except ValueError:
+            # PrusaSlicer's C-style escaping is close to, but not exactly, JSON.
+            # Notes are free text; an unusual character must not block the export.
+            notes = notes[1:-1] if notes.endswith('"') and len(notes) > 1 else notes[1:]
+            notes = notes.replace('\\"', '"').replace("\\\\", "\\")
         if not isinstance(notes, str):
             raise SafeSkip("filament notes must describe a single material")
     # PrusaSlicer serializes newlines as literal backslash-n in some versions.
@@ -244,6 +284,35 @@ def save_settings(path: Path, settings: Settings) -> None:
     changed = {k: v for k, v in asdict(settings.validate()).items() if defaults[k] != v}
     data = {"config_version": CONFIG_VERSION, **changed}
     atomic_write(path, tomli_w.dumps(data).encode("utf-8"))
+
+
+def is_network_path(path: Path) -> bool:
+    """True for UNC paths and mapped network drives on Windows."""
+    if os.name != "nt":
+        return False
+    text = str(path)
+    if text.startswith(("\\\\", "//")):
+        return True
+    drive = os.path.splitdrive(text)[0]
+    if not drive:
+        return False
+    import ctypes
+
+    drive_remote = 4
+    return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == drive_remote
+
+
+def require_local_storage(config: Path, settings: Settings) -> None:
+    """The counter lock and atomic replacement only work reliably on local disks.
+
+    Roaming profiles and folder redirection can silently put %APPDATA% on a server.
+    """
+    for path in settings.paths(config.parent):
+        if is_network_path(path):
+            raise SafeSkip(
+                f"{path} is on a network drive; set the counter and log files to a local "
+                "disk, for example %LOCALAPPDATA%\\BaseMark\\counter.json (see INSTALL.md)"
+            )
 
 
 def validate_paths(config: Path, settings: Settings, *extra: Path | None) -> None:

@@ -1,0 +1,10 @@
+{
+  "three": "0.182.0",
+  "source": "https://www.npmjs.com/package/three/v/0.182.0",
+  "sha256": {
+    "OrbitControls.js": "c5d5a92da069a9316344b327772486d6c1b78982ad4f2a83b9832e0a47219edd",
+    "THREE-LICENSE.txt": "bfe119ea4fd413f5f7ca3fcd63adb0c4a073ed39daa2fe7d3e6b769e21272601",
+    "three.core.min.js": "e5a824c8ec97ee44aeb8ce0ab64664e1dd1777df9d0ab2345b35f9941a9fcf33",
+    "three.module.min.js": "0f860495069067a103d1df99e2bb01260f250e118ed7a50537167412ba195a0a"
+  }
+}

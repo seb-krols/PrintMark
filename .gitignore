@@ -6,7 +6,7 @@ dist/
 build/
 *.egg-info/
 *.spec
-!scripts/basemark-windows.spec
+!packaging/basemark.spec
 .private/
 *.license.json
 .coverage

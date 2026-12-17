@@ -15,9 +15,12 @@
 - v0.9: letters as walled cutouts the nozzle goes around; Send to printer (OctoPrint,
   PrusaLink) stamped like an export; an idle background check; 4 mm default text.
 - v0.9.2: text height and depth on the Overview; depth chosen per print in the export window.
+- v0.10: the 3D editor for OrcaSlicer in the same app and installer; official MK3S presets;
+  labels can no longer show on top of thin parts.
 
-Next: test prints on the shop's MK4IS and MK3S (PLA, PETG) at 1–3 layers and 3–6 mm to pick
-the defaults, then arc fitting and binary G-code support, so stock Prusa presets work without
+Next: the [first print test](pilot-checklist.md) of both kinds of label on the shop's MK4IS and
+MK3S, to pick the defaults. For 3D labels after that: label text that wraps around cylinders
+and a part number from the same counter. For underside labels: arc fitting and binary G-code support, so stock Prusa presets work without
 `+ BaseMark` copies.
 
 ## Pilot

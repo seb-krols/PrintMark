@@ -1,7 +1,7 @@
 name: Test
+# Manual-only: GitHub Actions does not start for this repository yet. Builds are made
+# locally (packaging/build_windows.ps1). Runs only if someone starts it deliberately.
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:

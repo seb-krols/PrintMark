@@ -25,7 +25,8 @@ also has a `basemark-windows-x64` artifact with the same files.) The downloads a
 
 - `basemark-<version>-windows-x64-setup.exe`: the recommended per-user installer.
 - `basemark-<version>-windows-x64.zip`: portable alternative; extract to a permanent local folder.
-  Keep `basemark.exe`, `basemark-desktop.exe` and the `_internal` folder together.
+  Keep `basemark.exe`, `basemark-desktop.exe`, `printmark-3d.exe` and the `_internal` folder
+  together.
 - SHA-256 files for verifying downloads with PowerShell `Get-FileHash`.
 
 Select your usual printer and print presets in PrusaSlicer and close it, then run the
@@ -84,6 +85,13 @@ yourself. Each saved **print preset** needs the hook; installing BaseMark does n
 PrusaSlicer profiles. Add `--mode auto` after the quoted executable to skip placement prompts.
 Filament Notes can contain `basemark: layers=2; size=4` for profile-specific settings.
 
+## OrcaSlicer: 3D labels
+
+Nothing to connect. Open **3D editor** in BaseMark or **PrintMark 3D** from the Start menu, place
+the label, and open the marked copy in OrcaSlicer 2.5 or newer. The editor needs a current
+web browser with WebGL 2 (Edge and Chrome have it) and no internet connection. See the
+[3D editor guide](docs/3d-editor.md).
+
 ## 3. Check and print a coupon
 
 1. Import `examples\basemark-coupon.stl` from the install folder into PrusaSlicer. Use your
@@ -131,6 +139,7 @@ plain G-code output. BaseMark does not provide printer transfer or `.gcode.3mf` 
 | Warning *Exported without BaseMark* or *Sent to the printer without BaseMark* | The print preset used has no BaseMark hook (or the export was binary G-code). Select the `… + BaseMark` preset, or close PrusaSlicer and use **Set up PrusaSlicer**. The warning can be switched off on the Overview. |
 | No popup or marking | Click **Check again** on BaseMark's Overview. Usually the print preset with the hook was never saved, a different preset or `.3mf` project preset is active, or the job was only sliced, not exported. If Recent exports shows *skipped*, the reason is listed; a safe skip leaves the export unchanged. |
 | File cannot fit a stamp | Use a larger footprint, adjust size/margin within limits, or skip this part. Holes and sparse bottoms reduce the usable area. |
+| 3D editor shows a message instead of the model | The browser has no WebGL 2. Update it or use Edge or Chrome; turn on hardware acceleration if it is off. |
 | Unsupported command/profile | Run `--dump-env` through the hook once, preserve a small original export and report the skip reason. Restore the normal hook afterward. |
 | Pending audit / missing temporary file | Close Excel if it has the CSV open. Use **Advanced → Recover an interrupted export** with the exact surviving stamped file. See [recovery](docs/recovery.md). |
 | ID already exists in the audit log | Restore the counter backup, or move Next ID above the highest recorded number for this series. Keep the CSV; do not delete history to clear the error. |
@@ -164,14 +173,14 @@ uv python install 3.12
 From the checkout root, in Windows PowerShell or PowerShell 7:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1
-powershell -ExecutionPolicy Bypass -File .\scripts\test_windows_install.ps1
+powershell -ExecutionPolicy Bypass -File .\packaging\build_windows.ps1
+powershell -ExecutionPolicy Bypass -File .\packaging\test_windows_install.ps1
 ```
 
 The first command runs lint and tests, builds the one-folder app (`dist\basemark\`),
 verifies frozen stamping and lookup, packages licenses/docs and compiles the installer into
 `dist\`. The second installs to a temporary path with spaces/non-ASCII characters and checks
-stamping, the settings window, upgrade and uninstall with counter/log preservation. It uses a
+stamping, the settings window, the 3D editor, upgrade and uninstall with counter/log preservation. It uses a
 temporary `APPDATA`, so real settings and ID history are not touched. PyInstaller builds
 must run on their target OS.
 

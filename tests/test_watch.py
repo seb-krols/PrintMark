@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -109,16 +110,52 @@ def test_single_background_process_and_stop(tmp_path):
     command = [sys.executable, "-m", "basemark", "--watch", "--config", str(config)]
     first = subprocess.Popen(command)
     try:
-        for _ in range(80):
-            if running(config):
-                break
+        deadline = time.time() + 30  # a busy PC can take over 8 s to start Python
+        while not running(config) and time.time() < deadline:
+            assert first.poll() is None, "the watcher quit while starting"
             time.sleep(0.1)
         assert running(config)
-        assert subprocess.run(command, timeout=20).returncode == 0  # already running: exits
+        assert subprocess.run(command, timeout=40).returncode == 0  # already running: exits
         assert stop(config)
         assert first.wait(timeout=10) == 0
     finally:
         first.kill()
+
+
+def test_a_check_while_it_starts_does_not_stop_the_watcher(tmp_path, monkeypatch):
+    from filelock import FileLock
+
+    from basemark import watch
+
+    config = tmp_path / "config.toml"
+    started = []
+    monkeypatch.setattr(watch, "Watcher", lambda config: started.append(config))
+    monkeypatch.setattr(watch, "watch_windows", lambda *args: None)
+    watch.stop_path(config).touch()
+    monkeypatch.setattr(watch, "clear_stop", lambda config: None)
+    probe = FileLock(str(watch.lock_path(config)), thread_local=False)
+    probe.acquire()
+    threading.Timer(0.2, probe.release).start()
+    assert watch.run(config) == 0
+    assert started == [config]
+
+
+def test_stop_request_still_open_elsewhere_is_not_a_crash(tmp_path, monkeypatch):
+    from basemark.watch import clear_stop, stop_path
+
+    config = tmp_path / "config.toml"
+    stop_path(config).touch()
+    real, tries = Path.unlink, []
+
+    def busy(path, missing_ok=False):
+        tries.append(path)
+        if len(tries) < 3:
+            raise PermissionError("used by another process")
+        real(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", busy)
+    clear_stop(config)
+    assert len(tries) == 3 and not stop_path(config).exists()
 
 
 def test_notice_texts():

@@ -8,6 +8,7 @@ from fontTools.ttLib import TTFont
 from shapely import affinity, union_all
 from shapely.geometry import Polygon
 
+from .config import validate_label
 from .errors import SafeSkip
 
 FONT_PATH = Path(__file__).parent / "assets" / "Lato-Bold.ttf"
@@ -77,9 +78,15 @@ class FlattenPen(BasePen):
 
 
 @lru_cache(maxsize=128)
-def text_polygons(text: str, height: float, mirrored: bool = True):
-    if not text or len(text) > 80 or any(ord(c) < 32 or ord(c) > 126 for c in text):
-        raise SafeSkip("label must contain 1–80 printable ASCII characters")
+def text_polygons(text: str, height: float, mirrored: bool = True, *, cutout: bool = True):
+    """Letter outlines, centred on the origin.
+
+    cutout: shapes for the slicer hook, which empties letters into the squashed first
+    layers: strokes thickened to MIN_STROKE_MM, letters spread apart, holes filled in.
+    The 3D editor passes False for the font's own outlines, because there the slicer
+    makes the walls and the islands inside A, B or 0 print like any other detail.
+    """
+    validate_label(text)
     with TTFont(FONT_PATH) as font:
         glyphs = font.getGlyphSet()
         cmap = font.getBestCmap()
@@ -87,8 +94,8 @@ def text_polygons(text: str, height: float, mirrored: bool = True):
         scale = height / cap_height
         advance = 0.0
         letters = []
-        swell = max(0.0, (MIN_STROKE_MM - STEM_RATIO * height) / 2)
-        gap = (LETTER_GAP_MM + 2 * swell) / scale
+        swell = max(0.0, (MIN_STROKE_MM - STEM_RATIO * height) / 2) if cutout else 0.0
+        gap = (LETTER_GAP_MM + 2 * swell) / scale if cutout else 0.0
         for char in text:
             name = cmap.get(ord(char))
             if name is None:
@@ -119,10 +126,11 @@ def text_polygons(text: str, height: float, mirrored: bool = True):
     result = affinity.scale(union_all(letters), xfact=scale, yfact=scale, origin=(0, 0))
     if swell:
         result = result.buffer(swell, join_style="mitre", mitre_limit=2.0)
-    # Every letter is one full cutout. A hole in a letter (A, P, 0) would leave an island
-    # of plastic, and the nozzle can only get to one by crossing the letter.
-    parts = result.geoms if hasattr(result, "geoms") else [result]
-    result = union_all([Polygon(part.exterior) for part in parts])
+    if cutout:
+        # Every letter is one full cutout. A hole in a letter (A, P, 0) would leave an island
+        # of plastic, and the nozzle can only get to one by crossing the letter.
+        parts = result.geoms if hasattr(result, "geoms") else [result]
+        result = union_all([Polygon(part.exterior) for part in parts])
     if mirrored:
         result = affinity.scale(result, xfact=-1, yfact=1, origin=(0, 0))
     left, bottom, right, top = result.bounds

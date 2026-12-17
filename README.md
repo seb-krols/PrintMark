@@ -1,21 +1,27 @@
 # BaseMark
 
-**Material identity, printed in.** BaseMark is a small add-on for PrusaSlicer that writes the
-material, such as `PLA` or `PETG`, into the underside of every part you print. Even a failed
-print or a loose part found on a shelf can then be sorted into the right recycling bin.
+**Material identity, printed in.** BaseMark writes the material, such as `PLA` or `PETG`, into
+the parts you print. Even a failed print or a loose part found on a shelf can then be sorted
+into the right recycling bin. It works in two ways:
 
-It works on the exported G-code: in the first two layers each letter becomes an empty
+| | Underside labels | 3D labels |
+| --- | --- | --- |
+| Slicer | PrusaSlicer | OrcaSlicer |
+| Where | Bottom of every part | Any face you choose |
+| How | By itself, on every export | You place it in the [3D editor](#3d-labels-for-orcaslicer), before slicing |
+
+Underside labels work on the exported G-code: in the first two layers each letter becomes an empty
 pocket with its own wall line around it, so the label is a crisp recess you read from below.
 The rest of the print is not changed.
 
 Built at the UBC IGEN 3D Print Shop by Sebastians Krols. PrintMark is the repository;
 BaseMark is the application.
 
-> **Status: v0.9 lab pilot.** The software is tested; physical results are not yet
-> qualified. Print a test part on each printer and material before relying on it
-> ([lab test plan](docs/lab-validation.md)).
+> **Status: 0.10 beta.** The software is tested; neither kind of label has been confirmed in
+> print yet. Print a test part on each printer and material before relying on it
+> ([first print test](docs/pilot-checklist.md)).
 
-![The export window: a plate with two parts, each with its own label](docs/images/placement.png)
+![The export window: a plate with three parts; the smallest has no room for a label](docs/images/placement.png)
 
 ## What it does
 
@@ -159,7 +165,8 @@ kinds of notice can be switched off on the Overview.
 Switch on **Add a part number** (Overview) for labels like `PLA 001`. Every export then uses
 the next number. Every part on that plate carries the same number, and BaseMark records the
 export: time, material, file name, objects and a checksum of the file. To identify a part,
-open **Find part** and type the number exactly as printed, e.g. `042`. Without part numbers
+open **Find part** and type the number as printed, e.g. `042`, with `?` for a character you
+can't read. Without part numbers
 nothing is counted or recorded.
 
 ![Find part: looking up the number printed under a part](docs/images/find-part.png)
@@ -167,7 +174,29 @@ nothing is counted or recorded.
 Settings change only when you click **Save changes** (Ctrl+S). Closing with unsaved changes
 asks first.
 
+## 3D labels for OrcaSlicer
+
+Open **3D editor** in the BaseMark app (or **PrintMark 3D** in the Start menu). It opens in your
+web browser but runs on this PC only.
+
+1. Load an STL or an unsliced OrcaSlicer project (`.3mf`) and click the face for the label.
+2. Check the material, height and depth. **Fit** suggests a size. The editor refuses a label
+   that hangs off the part, cuts through it or wraps around an edge.
+3. **Review job**, then download the marked copy for OrcaSlicer. Keep the *editable master*
+   too if you may want to change the label later.
+4. Slice the marked copy in OrcaSlicer and look at the label in the preview.
+
+![A reviewed job with one recessed label](docs/images/editor-two-object-review.png)
+
+Close the editor's small text window when you are done. **Continue last draft** picks up
+unfinished work. The label becomes a normal part of the OrcaSlicer project, so the slicer
+makes its walls. Letters keep their holes here, unlike on the underside. Part numbers and the monthly limit apply to underside labels only.
+Details and limits: [3D editor guide](docs/3d-editor.md).
+
 ## Text size and small parts
+
+This section is about underside labels.
+
 
 The default text is **4 mm** tall (capital letters); a part too small for that gets 3 mm.
 Each letter is a cutout: in the stamped layers no plastic goes into it, a wall line runs
@@ -199,6 +228,7 @@ A skipped export is never changed. The notice and the Overview show the reason.
 | *G2 is unsupported* | Turn arc fitting off (Print Settings → Advanced). `… + BaseMark` presets already have it off. |
 | *binary/packaged G-code* | Use plain G-code (Printer Settings → General → Firmware). `… + BaseMark` printer presets already do. |
 | *does not fit* / *no solid surface* | The bottom is too small, has too many holes, or has fewer than 3 solid bottom layers. |
+| *too thin for 2 layers* | The part needs 4 layers, or the label would show on top. Use 1 layer of depth, or print it without a label. |
 | *multiple tools* | Multi-material and multi-tool prints are not supported yet. |
 | *non-increasing layers* / *non-planar* | Sequential printing ("complete objects") and vase mode are not supported. |
 
@@ -225,7 +255,9 @@ Software checks with the test part (plain G-code, arc fitting off) through the r
 | --- | --- |
 | 2.9.6 | MK4S (PLA, PETG), CORE One, MK4 Input Shaper, MK3.9S, XL Input Shaper (single tool), MINI Input Shaper, i3 MK3S |
 | 2.7.4 | MK4 / MK4 Input Shaper (PLA, PETG, plates of several parts, **Send to printer** to OctoPrint), MK3.9, XL, MINI, i3 MK3S |
-| 2.8.1 | Regression fixtures and i3 MK3S hook (Linux) |
+| 2.8.1 | Regression fixtures, i3 MK3S hook and the official MK3S QUALITY preset (Linux) |
+
+3D labels were exported, re-opened and sliced with OrcaSlicer 2.5.2 on Windows and Linux.
 
 OctoPrint uploads were tested against a local test server that answers like OctoPrint, not yet a real OctoPrint printer.
 Bambu printers have not been tested yet. None of this replaces printing test parts.
@@ -260,6 +292,7 @@ Contributions are welcome under the terms in [CONTRIBUTING.md](CONTRIBUTING.md).
 ## More documentation
 
 - [Installation guide](INSTALL.md): manual setup, upgrades, removal, troubleshooting.
+- [3D editor guide](docs/3d-editor.md): placement, drafts, editing a saved label, limits.
 - [Reference](docs/reference.md): every setting, filament-note overrides, command line,
   record files, supported G-code.
 - [Lab test plan](docs/lab-validation.md), [verification record](docs/verification.md),

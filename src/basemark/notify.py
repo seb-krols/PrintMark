@@ -17,7 +17,13 @@ from .licensing import LIMIT_REACHED
 USER_SKIP = "Label skipped; file unchanged, no ID consumed."
 UNSTAMPED = "unstamped"  # the background check found an export BaseMark never saw
 UNSTAMPED_UPLOAD = "unstamped-upload"  # ... or a job sent to a printer without BaseMark
-SECONDS = {"stamped": 6, "stamped-pending-audit": 20, UNSTAMPED: 30, UNSTAMPED_UPLOAD: 30}
+SECONDS = {
+    "stamped": 6,
+    "stamped-pending-audit": 20,
+    "verify-output": 30,
+    UNSTAMPED: 30,
+    UNSTAMPED_UPLOAD: 30,
+}
 
 
 def wanted(outcome) -> bool:
@@ -110,6 +116,8 @@ def texts(status: str, message: str) -> tuple[str, str, str]:
         )
     if status == "stamped-pending-audit":
         return "warn", "Stamped — record needs recovery", message
+    if status == "verify-output":
+        return "bad", "Check this export", message
     reason = message.removeprefix("skipped — ")
     if reason.startswith(LIMIT_REACHED):
         return (

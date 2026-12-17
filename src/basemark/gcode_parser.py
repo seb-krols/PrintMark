@@ -29,6 +29,13 @@ PART_TYPES = {
     "Gap fill",
 }
 SOLID_TYPES = PART_TYPES - {"Internal infill"}
+KNOWN_TYPES = PART_TYPES | {
+    "Custom",
+    "Skirt/Brim",
+    "Support material",
+    "Support material interface",
+    "Wipe tower",
+}
 MOVE_KEYS = frozenset("XYZEF")
 # Only commands with known non-positional semantics are allowed after slicing starts.
 PASSIVE = {
@@ -62,6 +69,10 @@ PASSIVE = {
     "M569",  # stepper driver mode
     "M572",  # pressure advance
     "M593",  # input shaper parameters
+    "M907",  # extruder motor current: official MK3S QUALITY/DETAIL/SPEED/DRAFT presets
+    "M75",  # print job timer start
+    "M76",  # print job timer pause
+    "M77",  # print job timer stop
 }
 SETUP_ONLY = {
     "M555",  # print area bounds used for mesh bed levelling
@@ -79,6 +90,9 @@ SETUP_ONLY = {
     "M862.5",
     "M862.6",
 }
+# allowed_commands may add reviewed M-codes only. These change E mode, offsets, levelling,
+# filament, tools or conditional/macro execution and can never be added.
+NEVER_ALLOWED = re.compile(r"^M(8[23]|20\d|42\d|60\d|62\d(\.\d+)?|70\d|98|99)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,7 +136,14 @@ class Program:
     newline: str
 
 
-def parse(text: str, default_width: float = 0.45, *, retain_layers: int | None = None) -> Program:
+def parse(
+    text: str,
+    default_width: float = 0.45,
+    *,
+    retain_layers: int | None = None,
+    allowed: frozenset[str] = frozenset(),
+) -> Program:
+    """Interpret the whole file. allowed: extra non-motion commands reviewed by the lab."""
     if "; BASEMARK stamp " in text:
         raise SafeSkip("this file already carries a BaseMark stamp")
     lines = text.splitlines(keepends=True)
@@ -133,6 +154,7 @@ def parse(text: str, default_width: float = 0.45, *, retain_layers: int | None =
     layer, feature, width, wipe = -1, "", default_width, False
     z_hint, last_z_hint = None, -math.inf
     moves, objects = [], []
+    unknown: dict[str, str] = {}
     # Object labels: "; printing object …" comments (OctoPrint style) or M486 (firmware).
     current, labels, label_id = "", {}, None
     for index, line in enumerate(lines):
@@ -210,6 +232,8 @@ def parse(text: str, default_width: float = 0.45, *, retain_layers: int | None =
                 raise SafeSkip(
                     f"{command} is unsupported; disable arcs/volumetric E/firmware retraction"
                 )
+            if command in {"G90", "G91", "M82", "M83"} and params:
+                raise SafeSkip(f"unexpected parameters on {command} at line {index + 1}")
         if command in {"G90", "G91"}:
             xyz_relative = command == "G91"
             e_relative = None
@@ -259,6 +283,10 @@ def parse(text: str, default_width: float = 0.45, *, retain_layers: int | None =
                     raise SafeSkip("extrusion Z disagrees with the layer annotation")
                 if not feature:
                     raise SafeSkip("missing ;TYPE annotation on a print extrusion")
+                if feature not in KNOWN_TYPES:
+                    raise SafeSkip(
+                        f"unsupported deposition feature {feature!r} at line {index + 1}"
+                    )
             # Unknown positions on initial homing/travel are never eligible for clipping.
             if retain_layers is not None and layer >= retain_layers:
                 continue
@@ -296,10 +324,16 @@ def parse(text: str, default_width: float = 0.45, *, retain_layers: int | None =
                 raise SafeSkip("multiple tools are unsupported")
             if layer >= 0:
                 raise SafeSkip("tool selection inside a print is unsupported")
-        elif layer >= 0 and command not in PASSIVE:
-            raise SafeSkip(f"unsupported in-print command {command} at line {index + 1}")
-        elif command not in PASSIVE and command not in SETUP_ONLY:
-            raise SafeSkip(f"unsupported setup command {command}")
+        elif command in PASSIVE or command in allowed or (layer < 0 and command in SETUP_ONLY):
+            pass
+        else:
+            # Keep interpreting so one check reports every unknown command, not just the first.
+            where = "in-print" if layer >= 0 else "setup"
+            unknown.setdefault(command, f"{where} command {command} at line {index + 1}")
+    if unknown:
+        listed = list(unknown.values())
+        more = f" and {len(listed) - 8} more" if len(listed) > 8 else ""
+        raise SafeSkip("unsupported " + ", ".join(listed[:8]) + more)
     if layer < 0 or not any(m.part and m.layer == 0 for m in moves):
         raise SafeSkip("no PrusaSlicer first-layer part extrusion found")
     return Program(lines, moves, layer + 1, objects, "\r\n" if "\r\n" in text else "\n")

@@ -1,5 +1,109 @@
 # Changes
 
+## 0.10.0b1 — 3D labels and underside labels in one app
+
+The 3D editor, developed as a separate preview (0.10.0a1 and a2, below), is now part of
+BaseMark together with everything from 0.9.2. One installer, one app, one set of settings; it
+upgrades 0.9.x in place. Beta because neither kind of label has been confirmed in print yet.
+
+**New**
+
+- **3D editor** (BaseMark → *3D editor*, or *PrintMark 3D* in the Start menu): put a recessed
+  or raised label on any face of an STL or OrcaSlicer project before slicing, including
+  slopes and gentle curves. Drafts are kept on this PC; the original file is never changed.
+- **Find part** accepts `?` for a character you can't read and finds numbers typed without
+  their leading zeros.
+- **Back up records** (Advanced, or `--backup FOLDER`) saves settings, counter and log as a ZIP.
+- `--preview-output file.svg --preview-layer N` draws a layer's real toolpaths, stamped or
+  (`--preview-original`) unstamped.
+- `allowed_commands` in `config.toml` lets a lab accept extra non-motion M-codes it has reviewed.
+
+**3D labels: changed since 0.10.0a2**
+
+- Exporting the same label again always gives an identical file.
+
+**Underside labels: changed**
+
+- **Official MK3S presets now stamp.** The stock QUALITY, DETAIL, SPEED and DRAFT presets
+  use `M907`, which BaseMark refused.
+- **The label can no longer show on top of a thin part.** A part needs one more layer above the
+  solid layer that closes the letters, so a 2-layer label needs 4 layers (it was 3). Labels
+  also stay clear of thin flanges and open pockets, where the part does not continue above.
+- Every label must remove plastic in each stamped layer, or the export is left unchanged.
+- A check lists every unsupported command at once instead of only the first.
+- Unusual characters in filament notes no longer block an export.
+- The background export check no longer crashes now and then when it is told to stop, and no
+  longer quits while starting because BaseMark looked at it at that moment.
+
+**Records**
+
+- A recovered export never moves the part counter backwards, a damaged counter or journal is
+  reported and kept as it is, and numbered labels refuse to keep their counter on a network
+  drive.
+- If writing the exported file fails halfway, BaseMark says *Check this export* instead of
+  claiming the file is unchanged.
+
+## 3D preview history (developed separately from 0.4)
+
+### 0.10.0a2 — local engineering preview
+
+- Review all object intents before exporting. Undo, redo and saved-mark removal persist in
+  the draft. The editor keeps invalid edits and warnings visible by object and checks the
+  reviewed revision on export.
+- Leave unknown production filament assignments blank. Confirm material-linked labels or
+  enter custom text. Reject raised geometry that adds material below the plate or collides
+  with another printable object.
+- Download an editable master, Orca file or strict project sidecar. Choose earlier
+  recovery snapshots and inspect the original solid, marked result or a section.
+- The Prusa hook checks for extrusion removed by each stamp in every requested layer and
+  uses continuation and exposed roof evidence to protect open pockets. The popup offers
+  layer toolpaths and distinguishes the internal audit ID.
+- Protect the installed 0.9.x pilot from preview installer replacement and settings
+  writes. Preview configurations also reject reuse of the pilot prefix and linked records.
+
+- Rebind an unchanged Orca 2.5.2 re-save to its original master with explicit object IDs
+  and verified stamp and base geometry. The operation keeps both input files intact.
+- Verify the editor at real 200% Chromium zoom, retain dense job review rows, and show build
+  axes in camera orientation. The Prusa hook also exports edited-layer and control SVGs.
+
+#### 3D surfaces and controls
+
+- Stamps now work on curved and uneven 3D surfaces, not just exactly flat faces. Text is
+  projected onto the solid along the smoothed surface normal; depth follows the surface.
+  Wrapping past 45°, overhanging text, steps and holes are refused; stretch above 20° and
+  nearby edges warn. Flat faces keep the exact planar stamp (#1, #3).
+- Orange changed-geometry highlight uses Boolean provenance, correct on any surface (#2).
+- The editor reports flat versus curved placement and the maximum surface slope (#4).
+- **Fit** suggests a validated text height at the current position (`api/fit`) (#5).
+- Undo/redo (Ctrl+Z, Ctrl+Shift+Z/Ctrl+Y), arrow-key nudging and `[`/`]` rotation (#6).
+- Faster mesh validation (vectorised edge check).
+
+### 0.10.0a1 — Orca 3D preview (2026-11-28)
+
+- Atomic local recovery snapshots keep valid placements, including work not yet exported.
+  Recover the latest draft in the editor or with `printmark-3d --recover`. Each session/model
+  has its own snapshot; previous drafts remain until manually removed.
+- Portable packaging now includes the 3D editor with a real frozen Boolean/export smoke test.
+- This preview branches from 0.4; it does not include the separate 0.9.x legacy release work.
+- Initial **PrintMark 3D** companion: `printmark-3d`, local offline browser editor, planar
+  face selection, material/custom text, depth/height/rotation/offsets, raised/recessed marks.
+  Double-precision Boolean containment and solid preview; native Orca 3MF volume export.
+- Orca project copies preserve existing mesh entry contents, settings and painting; generated
+  stamp volumes are replaced rather than duplicated. Source projects are never overwritten.
+- Real OrcaSlicer 2.5.0 import/re-save/slice contract test checks regenerated side-wall
+  perimeters against an unmarked control. Physical qualification and standalone 3D installers
+  remain pending; retain the PrintMark master because Orca drops the extra editing manifest.
+- Default stamps contain only the material in parentheses, such as `(PLA)`. Numbering stays
+  available through `{id}` in Settings; saved templates and export records are preserved.
+- Interactive placement treats minimum text height and edge margin as recommendations.
+  Managers can apply smaller/closer stamps with visible warnings. Auto mode retains its limits.
+- Small and thin understood jobs open the editor even without an automatic placement.
+  Add stamp restores removed stamps. Missing solid coverage/roof and overlaps still block Apply.
+- Fix C1: constrain stamp regions to the filled continuation outline above the roof,
+  preventing placement on thin flanges outside a continuing boss.
+- Document the OrcaSlicer-first 3D direction, API limitations and distribution considerations.
+  The original G-code post-processor remains Prusa-specific.
+
 ## 0.9.2 — try sizes and depths per print
 
 - **Depth in the export window.** Choose 1, 2 or 3 layers (or press **1**–**3**) for this
